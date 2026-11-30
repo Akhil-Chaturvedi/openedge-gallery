@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ OpenEdge Gallery fork: strings for the BYOK (bring-your-own-key) remote model support.
+ Kept in a separate resource file so upstream changes to strings.xml merge cleanly.
+-->
+<resources>
+    <string name="remote_config_base_url">Base URL</string>
+    <string name="remote_config_api_key">API key</string>
+    <string name="remote_config_model_id">Model ID</string>
+
+    <string name="remote_settings_title">PC server (BYOK)</string>
+    <string name="remote_settings_desc">Connect to an OpenAI-compatible server on your network (llama.cpp, LM Studio, Ollama, vLLM, OpenRouter, ...)</string>
+    <string name="remote_settings_base_url_label">Base URL (e.g. http://192.168.1.20:8080/v1)</string>
+    <string name="remote_settings_api_key_label">API key (leave empty if not required)</string>
+    <string name="remote_settings_tools_label">Agent tools (experimental)</string>
+    <string name="remote_settings_tools_desc">Let skills and MCP tools work with PC-hosted models via OpenAI function calling</string>
+    <string name="remote_settings_fetch_models">Detect models</string>
+    <string name="remote_settings_saving">Saving…</string>
+    <string name="remote_settings_close">Close</string>
+    <string name="remote_settings_save">Save</string>
+    <string name="remote_settings_open_sampling">Sampling &amp; system prompt…</string>
+    <string name="remote_status_unconfigured">Not configured</string>
+    <string name="remote_status_checking">Checking…</string>
+    <string name="remote_status_up">Connected (%1$d ms)</string>
+    <string name="remote_status_down">Offline: %1$s</string>
+    <string name="remote_status_no_models">Connected, but no models detected yet</string>
+    <string name="remote_error_not_configured">Remote server not configured. Open the PC server (BYOK) settings and enter the base URL of an OpenAI-compatible server (e.g. http://192.168.1.20:8080/v1).</string>
+    <string name="remote_error_no_active_model">No model selected on the PC server. Open the PC server (BYOK) settings and pick one of the detected models.</string>
+    <string name="remote_models_chip_n">Models on server: %1$d</string>
+</resources>

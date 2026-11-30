@@ -72,6 +72,10 @@ import com.google.ai.edge.gallery.data.ModelUtils
 import com.google.ai.edge.gallery.data.Task
 import com.google.ai.edge.gallery.data.convertValueToTargetType
 import com.google.ai.edge.gallery.firebaseAnalytics
+// OpenEdge Gallery fork: BYOK remote model support.
+import com.google.ai.edge.gallery.remote.RemoteServerSettingsDialog
+import com.google.ai.edge.gallery.remote.RemoteServerStatusDot
+import com.google.ai.edge.gallery.remote.remoteModelId
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
 import com.google.ai.edge.gallery.ui.modelmanager.buildAudioTabUiState
 import com.google.ai.edge.gallery.ui.modelmanager.createAudioTabActions
@@ -119,6 +123,11 @@ fun ModelPageAppBar(
   expandedHeight: Dp = TopAppBarDefaults.TopAppBarExpandedHeight,
 ) {
   var showConfigDialog by remember { mutableStateOf(false) }
+  // OpenEdge Gallery fork: sampling dialog for remote (BYOK) models, reachable from the
+  // PC server settings dialog.
+  var showSamplingDialog by remember { mutableStateOf(false) }
+  val remoteServerHealth by
+    modelManagerViewModel.remoteServerRepository.health.collectAsStateWithLifecycle()
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsStateWithLifecycle()
   val curDownloadStatus = modelManagerUiState.modelDownloadStatus[model.name]
   val initStatus by model.initStatusFlow.collectAsStateWithLifecycle()
@@ -186,6 +195,22 @@ fun ModelPageAppBar(
             onModelSelected = onModelSelected,
           )
         }
+
+        // OpenEdge Gallery fork: reachability dot for BYOK remote models.
+        if (model.isRemoteOpenAi) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            RemoteServerStatusDot(health = remoteServerHealth)
+            Text(
+              text = model.remoteModelId().ifBlank { "PC server (BYOK)" },
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+            )
+          }
+        }
       }
     },
     modifier = modifier,
@@ -215,8 +240,14 @@ fun ModelPageAppBar(
           configButtonOffset = (-40).dp
         }
         if (showConfigButton) {
+          // OpenEdge Gallery fork: the gear on a remote (BYOK) model opens the PC server
+          // settings even before the model is "initialized", because configuring the server is
+          // what makes initialization succeed.
           val enableConfigButton =
-            !isModelInitializing && !inProgress && !actionsDisabled && isModelInitialized
+            !isModelInitializing &&
+              !inProgress &&
+              !actionsDisabled &&
+              (isModelInitialized || model.isRemoteOpenAi)
           IconButton(
             onClick = {
               showAudioConfigOnboarding = false
@@ -309,11 +340,44 @@ fun ModelPageAppBar(
 
   // Config dialog.
   if (showConfigDialog) {
+    if (model.isRemoteOpenAi) {
+      // OpenEdge Gallery fork: BYOK models get the PC server settings dialog instead of the
+      // regular sampling config dialog.
+      RemoteServerSettingsDialog(
+        onDismissed = { showConfigDialog = false },
+        onSaved = {
+          modelManagerViewModel.refreshRemoteModels()
+          // The edited model entry may have been replaced by the refresh; close the dialog so
+          // the page re-initializes against the fresh entry.
+          showConfigDialog = false
+        },
+        onOpenSamplingParams = {
+          showConfigDialog = false
+          showSamplingDialog = true
+        },
+      )
+    } else {
+      TaskConfigDialog(
+        task = task,
+        model = model,
+        modelManagerViewModel = modelManagerViewModel,
+        onDismissed = { showConfigDialog = false },
+        onConfigChanged = onConfigChanged,
+        allowEditingSystemPrompt = allowEditingSystemPrompt,
+        curSystemPrompt = curSystemPrompt,
+        defaultSystemPrompt = defaultSystemPrompt,
+        onSystemPromptChanged = onSystemPromptChanged,
+        isAutoCompactEnabled = isAutoCompactEnabled,
+      )
+    }
+  }
+  // OpenEdge Gallery fork: sampling & system prompt dialog for remote models.
+  if (showSamplingDialog) {
     TaskConfigDialog(
       task = task,
       model = model,
       modelManagerViewModel = modelManagerViewModel,
-      onDismissed = { showConfigDialog = false },
+      onDismissed = { showSamplingDialog = false },
       onConfigChanged = onConfigChanged,
       allowEditingSystemPrompt = allowEditingSystemPrompt,
       curSystemPrompt = curSystemPrompt,
