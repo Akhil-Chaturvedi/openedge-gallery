@@ -372,6 +372,8 @@ constructor(
   @ApplicationContext internal val context: Context,
   protected val downloaders: Map<RuntimeType, @JvmSuppressWildcards ModelDownloader>,
   private val ossModelImportLogger: OssModelImportLogger,
+  // OpenEdge Gallery fork: BYOK remote server support.
+  val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository,
   internal val ttsSettingsRepository: TtsSettingsRepository,
   internal val asrSettingsRepository: AsrSettingsRepository,
   internal val asrServiceProvider: AsrServiceProvider,
@@ -2508,6 +2510,22 @@ constructor(
     }
   }
 
+  /**
+   * OpenEdge Gallery fork: re-injects BYOK remote model entries after the server settings or the
+   * detected model list changed (called by the PC server settings dialog on save).
+   */
+  fun refreshRemoteModels() {
+    val curTasks = getActiveCustomTasks().map { it.task }
+    processTasks()
+    _uiState.update {
+      createUiState()
+        .copy(
+          tasks = curTasks,
+          tasksByCategory = groupTasksByCategory(),
+        )
+    }
+  }
+
   /** Dismisses the warning shown when the model allowlist is loaded from the local test file. */
   fun dismissLocalTestAllowlistDialog() {
     _uiState.update { it.copy(showLocalTestAllowlistDialog = false) }
@@ -2631,6 +2649,50 @@ constructor(
             totalBytes = importedModel.fileSize,
           )
       }
+    }
+
+    // OpenEdge Gallery fork: inject BYOK remote (PC-hosted) model entries, mirroring the
+    // imported-models flow above. The placeholder entry is always present so the connection
+    // settings stay reachable; one entry per model id discovered on the server. Remote entries
+    // are purged first because Task objects are singletons shared across refreshes.
+    val remoteProfile = remoteServerRepository.settings.value.activeProfile
+    val remotePrefix = com.google.ai.edge.gallery.remote.RemoteModelFactory.REMOTE_MODEL_NAME_PREFIX
+    val placeholderModel =
+      com.google.ai.edge.gallery.remote.RemoteModelFactory.createPlaceholderModel()
+    for ((taskId, task) in tasks) {
+      if (
+        com.google.ai.edge.gallery.remote.RemoteModelFactory.placeholderTaskIds.contains(taskId) ||
+          com.google.ai.edge.gallery.remote.RemoteModelFactory.modelTaskIds.contains(taskId) ||
+          com.google.ai.edge.gallery.remote.RemoteModelFactory.toolsTaskIds.contains(taskId)
+      ) {
+        task.models.removeAll { it.name.startsWith(remotePrefix) }
+      }
+    }
+    for (taskId in com.google.ai.edge.gallery.remote.RemoteModelFactory.placeholderTaskIds) {
+      tasks[taskId]?.models?.add(placeholderModel)
+    }
+    modelDownloadStatus[placeholderModel.name] =
+      com.google.ai.edge.gallery.remote.RemoteModelFactory.readyDownloadStatus()
+    checkedModels.add(placeholderModel)
+    val remoteTargetTaskIds =
+      com.google.ai.edge.gallery.remote.RemoteModelFactory.modelTaskIds +
+        if (remoteProfile.toolsEnabled) {
+          com.google.ai.edge.gallery.remote.RemoteModelFactory.toolsTaskIds
+        } else {
+          emptyList()
+        }
+    for (modelId in remoteProfile.modelIds) {
+      val remoteModel =
+        com.google.ai.edge.gallery.remote.RemoteModelFactory.createModelForServerModel(
+          profile = remoteProfile,
+          modelId = modelId,
+        )
+      for (taskId in remoteTargetTaskIds) {
+        tasks[taskId]?.models?.add(remoteModel)
+      }
+      modelDownloadStatus[remoteModel.name] =
+        com.google.ai.edge.gallery.remote.RemoteModelFactory.readyDownloadStatus()
+      checkedModels.add(remoteModel)
     }
 
     val textInputHistory = dataStoreRepository.readTextInputHistory()
