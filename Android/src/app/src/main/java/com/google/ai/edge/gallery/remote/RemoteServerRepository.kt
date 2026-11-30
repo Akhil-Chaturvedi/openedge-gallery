@@ -175,7 +175,7 @@ constructor(
                 } else {
                   current
                 }
-              ),
+              },
           )
         }
         _settings.value = remoteServerDataStore.data.first()
@@ -271,4 +271,36 @@ constructor(
   }
 
   private fun now(): Long = System.currentTimeMillis()
+
+  companion object {
+    /**
+     * Minimal unconfigured instance for construction paths that bypass Hilt (upstream's
+     * secondary [com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel] constructors
+     * used by tests and previews). Backed by an in-memory store; never touches disk.
+     */
+    fun createUnconfiguredFallback(@ApplicationContext context: Context): RemoteServerRepository =
+      RemoteServerRepository(
+        appContext = context,
+        remoteServerDataStore = InMemoryDataStore(RemoteServerState()),
+        ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+      )
+  }
+}
+
+/** Tiny in-memory [DataStore] used by [RemoteServerRepository.createUnconfiguredFallback]. */
+private class InMemoryDataStore<T>(initial: T) : DataStore<T> {
+  private val state = MutableStateFlow(initial)
+
+  override val data: kotlinx.coroutines.flow.Flow<T>
+    get() = state
+
+  override suspend fun updateData(transform: suspend (t: T) -> T): T {
+    while (true) {
+      val current = state.value
+      val next = transform(current)
+      if (state.compareAndSet(current, next)) {
+        return next
+      }
+    }
+  }
 }

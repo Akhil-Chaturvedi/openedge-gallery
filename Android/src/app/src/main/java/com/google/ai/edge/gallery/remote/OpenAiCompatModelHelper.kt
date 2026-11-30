@@ -187,8 +187,8 @@ class OpenAiConversation(
           InferenceBenchmark(
             prefillTokenCount = stats.promptTokenCount.takeIf { it > 0 },
             decodeTokenCount = stats.outputTokenCount.takeIf { it > 0 },
-            prefillSpeedTps = stats.prefillTokensPerSecond.takeIf { it > 0.0 }.toFloat(),
-            decodeSpeedTps = stats.decodeTokensPerSecond.takeIf { it > 0.0 }.toFloat(),
+            prefillSpeedTps = stats.prefillTokensPerSecond.takeIf { it > 0.0 }?.toFloat(),
+            decodeSpeedTps = stats.decodeTokensPerSecond.takeIf { it > 0.0 }?.toFloat(),
           )
         }
     }
@@ -210,10 +210,8 @@ class OpenAiConversation(
     history.add(OpenAiChatEntry(role = "user", content = prompt))
     history.add(OpenAiChatEntry(role = "assistant", content = reply))
     tokenCount.addAndGet(estimateRemoteTokens(prompt) + estimateRemoteTokens(reply))
-    return Message(
-      Role.MODEL,
-      Contents.of(reply),
-    )
+    // Message's constructor is internal to the SDK; the public companion factory is the way in.
+    return Message.model(reply)
   }
 
   /**
@@ -405,7 +403,7 @@ class OpenAiConversation(
             if (deltaCount > 0) deltaCount else estimateRemoteTokens(fullText.toString()),
           promptTokenCount =
             if (promptTokens > 0) promptTokens
-            else estimateRemoteTokens(entries.sumOf { it.content }),
+            else entries.sumOf { it.tokenEstimate() },
         )
       tokenCount.addAndGet(estimateRemoteTokens(fullText.toString()))
 
@@ -526,8 +524,9 @@ class OpenAiConversation(
         add("messages", messages)
         addProperty("stream", stream)
       }
-    if (instance.toolsJson != null) {
-      body.add("tools", instance.toolsJson)
+    // OpenAI tools array for this conversation (built once from the app's ToolProviders).
+    if (toolsJson != null) {
+      body.add("tools", toolsJson)
     }
     val effectiveMaxTokens = maxTokensOverride ?: instance.maxTokens
     if (effectiveMaxTokens > 0) {

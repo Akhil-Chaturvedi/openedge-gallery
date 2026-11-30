@@ -107,7 +107,7 @@ fun RemoteServerSettingsDialog(
 
   fun onDetectClicked() {
     // Probe with the typed values so results appear before anything is saved.
-    viewModel.detectModels(baseUrl = baseUrlInput, apiKey = apiKeyInput)
+    viewModel.detectModels(baseUrlInput, apiKeyInput)
   }
 
   AlertDialog(

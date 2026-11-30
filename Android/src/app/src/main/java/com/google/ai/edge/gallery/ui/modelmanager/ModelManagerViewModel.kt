@@ -372,8 +372,11 @@ constructor(
   @ApplicationContext internal val context: Context,
   protected val downloaders: Map<RuntimeType, @JvmSuppressWildcards ModelDownloader>,
   private val ossModelImportLogger: OssModelImportLogger,
-  // OpenEdge Gallery fork: BYOK remote server support.
-  val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository,
+  // OpenEdge Gallery fork: BYOK remote server support. The default keeps upstream's secondary
+  // constructors (test/preview paths) compiling unchanged: they get an unconfigured in-memory
+  // repository whose only effect is the always-present "PC server (BYOK)" placeholder entry.
+  val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository =
+    com.google.ai.edge.gallery.remote.RemoteServerRepository.createUnconfiguredFallback(context),
   internal val ttsSettingsRepository: TtsSettingsRepository,
   internal val asrSettingsRepository: AsrSettingsRepository,
   internal val asrServiceProvider: AsrServiceProvider,

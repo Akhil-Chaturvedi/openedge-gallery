@@ -61,7 +61,9 @@ object RemoteToolBridge {
       val toolMap = provideTools(provider) ?: continue
       for ((_, jsonTool) in toolMap) {
         try {
-          val descriptor = jsonTool.toolDescription
+          // InternalJsonTool declares getToolDescription() as a plain function (not a val), so
+          // Kotlin property syntax does not apply — call the getter directly.
+          val descriptor = jsonTool.getToolDescription()
           when {
             descriptor == null -> continue
             descriptor.has("function") -> array.add(descriptor)

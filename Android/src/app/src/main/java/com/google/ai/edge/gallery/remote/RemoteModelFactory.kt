@@ -23,9 +23,9 @@ import com.google.ai.edge.gallery.data.LlmProfile
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.ModelDownloadStatus
 import com.google.ai.edge.gallery.data.ModelDownloadStatusType
+import com.google.ai.edge.gallery.data.NumberSliderConfig
 import com.google.ai.edge.gallery.data.RuntimeType
-import com.google.ai.edge.gallery.data.createTemperatureSliderConfig
-import com.google.ai.edge.gallery.data.createTopPSliderConfig
+import com.google.ai.edge.gallery.data.ValueType
 
 /**
  * Builds [Model] entries for the BYOK server so PC-hosted models appear in the app's native
@@ -137,4 +137,42 @@ object RemoteModelFactory {
   /** Download status for remote entries: always "ready", mirroring system-managed runtimes. */
   fun readyDownloadStatus(): ModelDownloadStatus =
     ModelDownloadStatus(status = ModelDownloadStatusType.SUCCEEDED)
+
+  // ---------------------------------------------------------------------------
+  // Slider configs. Upstream's createTemperatureSliderConfig/createTopPSliderConfig in
+  // data/Config.kt are file-private, so the fork carries byte-identical local copies here
+  // (same keys, bounds and value types) to keep the sampling sliders consistent with the
+  // native models' UI.
+  // ---------------------------------------------------------------------------
+
+  private const val MIN_TOPP = 0.0f
+  private const val MAX_TOPP = 1.0f
+  private const val MIN_TEMPERATURE = 0.0f
+  private const val MAX_TEMPERATURE = 2.0f
+
+  private fun createTopPSliderConfig(
+    key: com.google.ai.edge.gallery.data.ConfigKey = com.google.ai.edge.gallery.data.ConfigKeys.TOPP,
+    defaultValue: Float = com.google.ai.edge.gallery.data.DEFAULT_TOPP,
+  ): NumberSliderConfig =
+    NumberSliderConfig(
+      key = key,
+      sliderMin = MIN_TOPP,
+      sliderMax = MAX_TOPP,
+      defaultValue = defaultValue,
+      valueType = ValueType.FLOAT,
+    )
+
+  private fun createTemperatureSliderConfig(
+    key: com.google.ai.edge.gallery.data.ConfigKey =
+      com.google.ai.edge.gallery.data.ConfigKeys.TEMPERATURE,
+    sliderMax: Float = MAX_TEMPERATURE,
+    defaultValue: Float = com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE,
+  ): NumberSliderConfig =
+    NumberSliderConfig(
+      key = key,
+      sliderMin = MIN_TEMPERATURE,
+      sliderMax = sliderMax,
+      defaultValue = defaultValue,
+      valueType = ValueType.FLOAT,
+    )
 }
