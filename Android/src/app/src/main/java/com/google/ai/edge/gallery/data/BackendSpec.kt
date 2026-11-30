@@ -45,6 +45,12 @@ data class BackendSpec(
   val isLiteRtLm: Boolean
     get() = runtimeType == RuntimeType.LITERT_LM
 
+  /**
+   * OpenEdge Gallery fork: indicates whether the runtime type is a remote OpenAI-compatible
+   * server. */
+  val isRemoteOpenAi: Boolean
+    get() = runtimeType == RuntimeType.REMOTE_OPENAI
+
   /** Whether models using this backend are downloaded via [DownloadRepository]. */
   val downloadsViaRepository: Boolean
     get() = runtimeType.downloadsViaRepository

@@ -94,6 +94,17 @@ enum class RuntimeType(
     supportsDelete = false,
     installsLanguagePacks = true,
   ),
+  // OpenEdge Gallery fork: models served over the network by an OpenAI-compatible server
+  // (llama.cpp server, LM Studio, Ollama, vLLM, OpenRouter, ...). Nothing to download; the
+  // connection details live in the RemoteServerRepository, not on disk.
+  @SerializedName("remote_openai")
+  REMOTE_OPENAI(
+    downloadsViaRepository = false,
+    autoDownloadsOnStartup = false,
+    supportsTopLevelDownload = false,
+    supportsDelete = false,
+    installsLanguagePacks = false,
+  ),
 }
 
 enum class AICoreModelReleaseStage {

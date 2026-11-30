@@ -17,6 +17,7 @@
 package com.google.ai.edge.gallery.runtime
 
 import com.google.ai.edge.gallery.data.Model
+import com.google.ai.edge.gallery.remote.OpenAiCompatModelHelper
 import com.google.ai.edge.gallery.runtime.aicore.AICoreModelHelper
 import com.google.ai.edge.gallery.ui.llmchat.LlmChatModelHelper
 
@@ -26,6 +27,10 @@ val Model.runtimeHelper: LlmModelHelper
   get() {
     testingModelHelper?.let {
       return it
+    }
+    // OpenEdge Gallery fork: route remote OpenAI-compatible models to the network runtime.
+    if (this.isRemoteOpenAi) {
+      return OpenAiCompatModelHelper
     }
     if (this.isAiCore) {
       return AICoreModelHelper

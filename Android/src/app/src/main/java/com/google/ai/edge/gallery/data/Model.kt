@@ -213,6 +213,10 @@ data class Model(
   val isLiteRtLm: Boolean
     get() = backendSpec.isLiteRtLm
 
+  /** OpenEdge Gallery fork: indicates whether the runtime type is a remote OpenAI-compatible server. */
+  val isRemoteOpenAi: Boolean
+    get() = backendSpec.isRemoteOpenAi
+
   /** Whether this model is downloaded as a local file via [DownloadRepository]. */
   val downloadsViaRepository: Boolean
     get() = backendSpec.downloadsViaRepository
@@ -414,7 +418,8 @@ val EMPTY_MODEL: Model =
 val Model.supportModelBenchmark: Boolean
   get() =
     isLiteRtLm ||
-      false
+      // OpenEdge Gallery fork: remote models benchmark via network TTFT/throughput runs.
+      isRemoteOpenAi
 
 /** Marks the model as initialization started. */
 fun Model.markInitializationStarted(timeSource: TimeSource = TimeSource.Monotonic) {
