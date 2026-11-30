@@ -22,6 +22,10 @@ import androidx.lifecycle.viewModelScope
 import com.google.ai.edge.gallery.BuildConfig
 import com.google.ai.edge.gallery.data.DataStoreRepository
 import com.google.ai.edge.gallery.data.Model
+// OpenEdge Gallery fork: BYOK remote model support.
+import com.google.ai.edge.gallery.remote.remoteApiKey
+import com.google.ai.edge.gallery.remote.remoteBaseUrl
+import com.google.ai.edge.gallery.remote.remoteModelId
 import com.google.ai.edge.gallery.di.DefaultDispatcher
 import com.google.ai.edge.gallery.proto.BenchmarkResult
 import com.google.ai.edge.gallery.proto.LlmBenchmarkBasicInfo
@@ -148,6 +152,35 @@ open class BenchmarkViewModel(
       var firstInitTime = 0.0
       val nonFirstInitTimes = mutableListOf<Double>()
       var endMs = 0L
+      if (model.isRemoteOpenAi) {
+        // OpenEdge Gallery fork: network benchmark for BYOK models. Streams a completion run
+        // per iteration and records TTFT / decode throughput, mirroring the on-device series.
+        val baseUrl = model.remoteBaseUrl()
+        val apiKey = model.remoteApiKey()
+        val remoteModelId = model.remoteModelId().ifBlank { model.name }
+        for (i in 0 until runCount) {
+          Log.d(TAG, "Start remote run #$i...")
+          val turn =
+            com.google.ai.edge.gallery.remote.RemoteBenchmarkRunner.runTurn(
+              baseUrl = baseUrl,
+              apiKey = apiKey,
+              modelId = remoteModelId,
+              decodeTokens = decodeTokens,
+            )
+          prefillSpeeds.add(turn.prefillTokensPerSecond)
+          decodeSpeeds.add(turn.decodeTokensPerSecond)
+          timesToFirstToken.add(turn.timeToFirstTokenMs / 1000.0)
+          // "Init" time for remote models is the connect + request round-trip; the first run
+          // pays the connection setup, later runs keep-alive.
+          if (i == 0) {
+            firstInitTime = turn.timeToFirstTokenMs.toDouble()
+          } else {
+            nonFirstInitTimes.add(turn.timeToFirstTokenMs.toDouble())
+          }
+          setRunProgress(completedRunCount = i + 1)
+        }
+        endMs = System.currentTimeMillis()
+      } else
         run {
         // Create a temporary cache dir to run benchmark in.
         val timestamp = System.currentTimeMillis()
