@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Backs the PC server (BYOK) settings dialog. */
+/** Backs the Remote models settings dialog. */
 @HiltViewModel
 class RemoteServerSettingsViewModel
 @Inject

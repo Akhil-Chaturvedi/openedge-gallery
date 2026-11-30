@@ -374,7 +374,7 @@ constructor(
   private val ossModelImportLogger: OssModelImportLogger,
   // OpenEdge Gallery fork: BYOK remote server support. The default keeps upstream's secondary
   // constructors (test/preview paths) compiling unchanged: they get an unconfigured in-memory
-  // repository whose only effect is the always-present "PC server (BYOK)" placeholder entry.
+  // repository whose only effect is the always-present "Remote models" placeholder entry.
   val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository =
     com.google.ai.edge.gallery.remote.RemoteServerRepository.createUnconfiguredFallback(context),
   internal val ttsSettingsRepository: TtsSettingsRepository,
@@ -2515,7 +2515,7 @@ constructor(
 
   /**
    * OpenEdge Gallery fork: re-injects BYOK remote model entries after the server settings or the
-   * detected model list changed (called by the PC server settings dialog on save).
+   * detected model list changed (called by the Remote models settings dialog on save).
    */
   fun refreshRemoteModels() {
     val curTasks = getActiveCustomTasks().map { it.task }
@@ -2654,7 +2654,7 @@ constructor(
       }
     }
 
-    // OpenEdge Gallery fork: inject BYOK remote (PC-hosted) model entries, mirroring the
+    // OpenEdge Gallery fork: inject BYOK remote model entries, mirroring the
     // imported-models flow above. The placeholder entry is always present so the connection
     // settings stay reachable; one entry per model id discovered on the server. Remote entries
     // are purged first because Task objects are singletons shared across refreshes.

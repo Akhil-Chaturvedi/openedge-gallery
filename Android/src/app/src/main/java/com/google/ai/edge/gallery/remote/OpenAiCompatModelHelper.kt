@@ -158,7 +158,7 @@ class OpenAiConversation(
     if (toolsEnabled && tools.isNotEmpty()) RemoteToolBridge.toolsToJsonArray(tools) else null
 
   init {
-    // The system instruction becomes an OpenAI "system" message so PC servers apply it as one.
+    // The system instruction becomes an OpenAI "system" message so remote servers apply it as one.
     systemInstructionText?.takeIf { it.isNotBlank() }?.let {
       history.add(OpenAiChatEntry(role = "system", content = it))
     }
@@ -342,7 +342,7 @@ class OpenAiConversation(
             ""
           }
         val message = extractErrorMessage(errorBody) ?: "HTTP $code"
-        onError("PC server error: $message")
+        onError("Remote server error: $message")
         return StreamOutcome.Failed(message)
       }
 
@@ -435,7 +435,7 @@ class OpenAiConversation(
       }
       Log.e(TAG, "Streaming failed", e)
       val message = e.message ?: "connection failed"
-      onError("PC server connection failed: $message")
+      onError("Remote server connection failed: $message")
       return StreamOutcome.Failed(message)
     } finally {
       activeConnection = null

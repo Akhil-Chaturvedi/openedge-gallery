@@ -68,7 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.ai.edge.gallery.R
 
 /**
- * PC server (BYOK) settings dialog. Mirrors the app's existing settings-dialog design language
+ * Remote models settings dialog. Mirrors the app's existing settings-dialog design language
  * (see `ui/home/SettingsDialog.kt`): a plain `Dialog` with labeled text fields, switches, radio
  * rows, and theme-aware status colors.
  *

@@ -1,10 +1,10 @@
 # OpenEdge Gallery — BYOK (bring your own key) fork of google-ai-edge/gallery
 
-This fork adds **remote, PC-hosted models** to the AI Edge Gallery app. Point it at any
+This fork adds **remote models** to the AI Edge Gallery app. Point it at any
 **OpenAI-compatible server** (llama.cpp `llama-server`, LM Studio, Ollama, vLLM, OpenRouter, ...)
-running on a PC in the same network, enter the base URL + API key, and the models that server
-hosts appear in the app's native model lists — ready for chat, Prompt Lab, benchmarking and
-(experimentally) agent tools with skills and MCP.
+— self-hosted on a PC in your network or a hosted API provider — enter the base URL + API key,
+and the models that server hosts appear in the app's native model lists — ready for chat,
+Prompt Lab, benchmarking and (experimentally) agent tools with skills and MCP.
 
 On-device LiteRT-LM models keep working exactly as upstream. Nothing was removed.
 
@@ -31,8 +31,8 @@ llama-server -m /path/to/model.gguf --host 0.0.0.0 --port 8080 --jinja
 ### 2. Connect the phone
 
 1. Phone and PC on the same Wi-Fi/router (same subnet).
-2. Open the app → pick the **PC server (BYOK)** entry in AI Chat.
-3. Tap the gear (top right) → **PC server (BYOK)** dialog opens.
+2. Open the app → pick the **Remote models** entry in AI Chat.
+3. Tap the gear (top right) → **Remote models** dialog opens.
 4. Enter `http://<pc-ip>:8080/v1` (API key only if your server requires one).
 5. Tap **Detect models** → pick a model → **Save**.
 
@@ -45,6 +45,15 @@ every 15 seconds and re-probed on save.
 
 The first time llama-server opens a port, Windows Defender asks for permission — allow it on
 **private networks**. Linux users: `sudo ufw allow 8080/tcp` if ufw is enabled.
+
+## Naming (deliberate choice)
+
+The app UI consistently says **Remote models** — intentionally vague about where the server
+runs. A "remote model" can be served by your own hardware (llama.cpp, Ollama, LM Studio or
+vLLM on the same router) **or** by a hosted OpenAI-compatible API provider behind your own
+API key (OpenRouter, Together, ...) — both are first-class and the UI never prefers one
+wording over the other. "BYOK" (bring your own key / server) appears only in this document
+and in code comments as the internal shorthand; users never see it.
 
 ## Features
 

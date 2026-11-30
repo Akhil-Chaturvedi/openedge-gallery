@@ -28,7 +28,7 @@ import com.google.ai.edge.gallery.data.RuntimeType
 import com.google.ai.edge.gallery.data.ValueType
 
 /**
- * Builds [Model] entries for the BYOK server so PC-hosted models appear in the app's native
+ * Builds [Model] entries for the remote (BYOK) server so its models appear in the app's native
  * model lists and can be switched with the existing model picker UI.
  */
 object RemoteModelFactory {
@@ -43,7 +43,7 @@ object RemoteModelFactory {
   val placeholderTaskIds =
     listOf(BuiltInTaskId.LLM_CHAT, BuiltInTaskId.LLM_PROMPT_LAB)
 
-  /** Tasks detected PC models are injected into. */
+  /** Tasks detected remote models are injected into. */
   val modelTaskIds =
     listOf(BuiltInTaskId.LLM_CHAT, BuiltInTaskId.LLM_PROMPT_LAB)
 
@@ -53,7 +53,7 @@ object RemoteModelFactory {
   fun isRemoteModelName(name: String): Boolean = name.startsWith(REMOTE_MODEL_NAME_PREFIX)
 
   /**
-   * The always-present "Connect to a PC server" entry. Initializing it fails with a helpful
+   * The always-present "Connect to a remote server" entry. Initializing it fails with a helpful
    * error until the user configures a server, mirroring how un-downloaded on-device models
    * surface a download panel.
    */
@@ -61,13 +61,14 @@ object RemoteModelFactory {
     val model =
       Model(
         name = PLACEHOLDER_MODEL_NAME,
-        displayName = "PC server (BYOK)",
+        displayName = "Remote models",
         info =
-          "**Bring your own key.** Point the app at an OpenAI-compatible server on your " +
-            "network — llama.cpp server, LM Studio, Ollama, vLLM, OpenRouter, ... — and the " +
-            "models it hosts appear here, ready to chat, benchmark, and (experimentally) use " +
-            "agent tools.\n\nOpen the **PC server (BYOK)** settings from this model's top bar " +
-            "to enter the base URL and API key.",
+          "**Remote models.** Point the app at any OpenAI-compatible server — llama.cpp " +
+            "server, LM Studio, Ollama or vLLM on your network, or an OpenAI-compatible API " +
+            "provider (OpenRouter, ...) with your own API key — and the models it hosts appear " +
+            "here, ready to chat, benchmark, and (experimentally) use agent tools.\n\nOpen the " +
+            "**Remote models** settings from this model's top bar to enter the base URL and " +
+            "(optional) API key.",
         // The gear button in the model page top bar requires non-empty configs; sliders keep it
         // visible for the placeholder entry too.
         configs =
@@ -98,10 +99,10 @@ object RemoteModelFactory {
         name = remoteModelName(modelId),
         displayName = modelId,
         info =
-          "Served by **${profile.name}** over the local network.\n\n" +
+          "Served by **${profile.name}**.\n\n" +
             "- Server: `${profile.baseUrl}`\n" +
             "- Model id: `$modelId`\n\n" +
-            "Use the **PC server (BYOK)** settings in the top bar to switch servers, refresh " +
+            "Use the **Remote models** settings in the top bar to switch servers, refresh " +
             "the detected model list, or toggle the experimental agent-tools support.",
         configs = configs,
         llmProfile = LlmProfile(maxTokens = 8192),

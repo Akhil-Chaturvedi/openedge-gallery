@@ -27,7 +27,7 @@ private const val TAG = "RemoteToolBridge"
 
 /**
  * Bridges the app's LiteRT-LM [ToolProvider] objects into OpenAI function-calling JSON so that
- * skills and MCP tools work with PC-hosted models (experimental, behind a feature flag).
+ * skills and MCP tools work with remote models (experimental, behind a feature flag).
  *
  * The LiteRT-LM SDK builds its tool descriptors with OpenAI-compatible JSON internally
  * (`InternalJsonTool.getToolDescription()` and `ToolCall.toJson()` both emit

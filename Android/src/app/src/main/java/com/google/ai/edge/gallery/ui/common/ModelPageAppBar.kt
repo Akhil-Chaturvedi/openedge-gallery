@@ -124,7 +124,7 @@ fun ModelPageAppBar(
 ) {
   var showConfigDialog by remember { mutableStateOf(false) }
   // OpenEdge Gallery fork: sampling dialog for remote (BYOK) models, reachable from the
-  // PC server settings dialog.
+  // Remote models settings dialog.
   var showSamplingDialog by remember { mutableStateOf(false) }
   val remoteServerHealth by
     modelManagerViewModel.remoteServerRepository.health.collectAsStateWithLifecycle()
@@ -204,7 +204,7 @@ fun ModelPageAppBar(
           ) {
             RemoteServerStatusDot(health = remoteServerHealth)
             Text(
-              text = model.remoteModelId().ifBlank { "PC server (BYOK)" },
+              text = model.remoteModelId().ifBlank { "Remote models" },
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -240,7 +240,7 @@ fun ModelPageAppBar(
           configButtonOffset = (-40).dp
         }
         if (showConfigButton) {
-          // OpenEdge Gallery fork: the gear on a remote (BYOK) model opens the PC server
+          // OpenEdge Gallery fork: the gear on a remote (BYOK) model opens the Remote models
           // settings even before the model is "initialized", because configuring the server is
           // what makes initialization succeed.
           val enableConfigButton =
@@ -341,7 +341,7 @@ fun ModelPageAppBar(
   // Config dialog.
   if (showConfigDialog) {
     if (model.isRemoteOpenAi) {
-      // OpenEdge Gallery fork: BYOK models get the PC server settings dialog instead of the
+      // OpenEdge Gallery fork: BYOK models get the Remote models settings dialog instead of the
       // regular sampling config dialog.
       RemoteServerSettingsDialog(
         onDismissed = { showConfigDialog = false },

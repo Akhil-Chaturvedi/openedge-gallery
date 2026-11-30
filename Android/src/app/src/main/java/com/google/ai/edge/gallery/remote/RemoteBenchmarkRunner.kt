@@ -28,7 +28,7 @@ import java.net.URL
 private const val TAG = "RemoteBenchmark"
 
 /**
- * Measures one benchmark turn against the PC server over streaming, mirroring what the LiteRT-LM
+ * Measures one benchmark turn against the remote server over streaming, mirroring what the LiteRT-LM
  * native `benchmark()` reports for on-device models: time to first token, decode throughput, and
  * an estimated prefill throughput (prompt tokens / time-to-first-token).
  */
