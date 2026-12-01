@@ -80,5 +80,4 @@ jobs:
       - name: Push fork branch
         working-directory: upstream
         run: |
-          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git push --force origin "$FORK_BRANCH"
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$FORK_BRANCH"
