@@ -99,6 +99,30 @@ jobs:
         working-directory: upstream/Android/src
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Rename APKs for the rolling release
+        run: |
+          cd upstream/Android/src/app/build/outputs/apk/debug
+          for f in *arm64-v8a*.apk; do mv "$f" "openedge-gallery-latest-arm64-v8a-debug.apk"; done
+          for f in *armeabi-v7a*.apk; do mv "$f" "openedge-gallery-latest-armeabi-v7a-debug.apk"; done
+          ls -la
+
+      - name: Publish rolling latest-debug release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          name: latest-debug
+          prerelease: true
+          make_latest: false
+          body: |
+            Rolling debug build of the byok-remote-models branch, replaced on every
+            successful bootstrap-fork-branch run. Debug-signed; Android shows an
+            install warning on sideload, which is expected for self-built apps.
+            - arm64-v8a: 64-bit, use this on any phone from roughly 2019 onward
+            - armeabi-v7a: 32-bit, for older devices
+          files: |
+            upstream/Android/src/app/build/outputs/apk/debug/openedge-gallery-latest-arm64-v8a-debug.apk
+            upstream/Android/src/app/build/outputs/apk/debug/openedge-gallery-latest-armeabi-v7a-debug.apk
+
       - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
         with:

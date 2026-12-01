@@ -71,16 +71,17 @@ support OpenAI tool calling (llama.cpp needs `--jinja`).
 
 No local build is needed. GitHub Actions builds the app on GitHub's machines.
 
-- **After bootstrap** (or whenever you re-run `bootstrap-fork-branch`), the run itself
-  uploads both APKs under **Artifacts**.
-- **Any other time**: Actions tab → `build-debug-apks` → **Run workflow** → download from
-  **Artifacts**:
-  - `openedge-gallery-arm64-v8a-debug` — 64-bit, use this on any phone from roughly 2019 onward
-  - `openedge-gallery-armeabi-v7a-debug` — 32-bit, for older devices
+- **Releases page**: a rolling `latest-debug` release holds both APKs and is replaced on
+  every successful `bootstrap-fork-branch` run:
+  - `openedge-gallery-latest-arm64-v8a-debug.apk` — 64-bit, use this on any phone from
+    roughly 2019 onward
+  - `openedge-gallery-latest-armeabi-v7a-debug.apk` — 32-bit, for older devices
+- **Actions artifacts**: after any `build-debug-apks` run, the same two APKs are under
+  **Artifacts**.
 
-Releases: Actions tab → `build-release-apks` → **Run workflow** with a version input
-(e.g. `v1.0.24-fork.1`). It builds both APKs, creates the tag, and attaches them to a
-GitHub Release.
+Versioned releases: Actions tab → `build-release-apks` → **Run workflow** with a version
+input (e.g. `v1.0.24-fork.1`). It builds both APKs, creates the tag, and attaches them to
+a GitHub Release.
 
 ## Building locally (optional)
 
