@@ -1,0 +1,325 @@
+From e2ac9b01c09d1cf15a1c71e3b2479bd1f14a5ab0 Mon Sep 17 00:00:00 2001
+From: OpenEdge Gallery <openedge@localhost>
+Date: Mon, 30 Nov 2026 15:23:38 +0000
+Subject: [PATCH 10/10] feat(ui): unify user-facing wording under the "Remote
+ models" umbrella
+
+OpenEdge Gallery fork: the BYOK runtime now presents itself consistently as
+"Remote models" everywhere the user can see it (model list entry, settings
+dialog title, error strings, model info text, reachability chip). The term is
+deliberately vague about where the server runs: a self-hosted
+llama.cpp/Ollama/LM Studio instance and a hosted OpenAI-compatible API
+provider are both first-class. Internal identifiers, class names and the
+BYOK.md doc keep "BYOK" as the internal shorthand; users never see it.
+---
+ .../gallery/remote/OpenAiCompatModelHelper.kt |  6 ++---
+ .../gallery/remote/RemoteBenchmarkRunner.kt   |  2 +-
+ .../edge/gallery/remote/RemoteModelFactory.kt | 23 ++++++++++---------
+ .../remote/RemoteServerSettingsDialog.kt      |  2 +-
+ .../remote/RemoteServerSettingsViewModel.kt   |  2 +-
+ .../edge/gallery/remote/RemoteToolBridge.kt   |  2 +-
+ .../edge/gallery/ui/common/ModelPageAppBar.kt |  8 +++----
+ .../ui/modelmanager/ModelManagerViewModel.kt  |  6 ++---
+ .../src/main/res/values/strings_remote.xml    | 12 +++++-----
+ BYOK.md                                       | 21 ++++++++++++-----
+ 10 files changed, 47 insertions(+), 37 deletions(-)
+
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt
+index 440642d..11a9903 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt
+@@ -158,7 +158,7 @@ class OpenAiConversation(
+     if (toolsEnabled && tools.isNotEmpty()) RemoteToolBridge.toolsToJsonArray(tools) else null
+ 
+   init {
+-    // The system instruction becomes an OpenAI "system" message so PC servers apply it as one.
++    // The system instruction becomes an OpenAI "system" message so remote servers apply it as one.
+     systemInstructionText?.takeIf { it.isNotBlank() }?.let {
+       history.add(OpenAiChatEntry(role = "system", content = it))
+     }
+@@ -342,7 +342,7 @@ class OpenAiConversation(
+             ""
+           }
+         val message = extractErrorMessage(errorBody) ?: "HTTP $code"
+-        onError("PC server error: $message")
++        onError("Remote server error: $message")
+         return StreamOutcome.Failed(message)
+       }
+ 
+@@ -435,7 +435,7 @@ class OpenAiConversation(
+       }
+       Log.e(TAG, "Streaming failed", e)
+       val message = e.message ?: "connection failed"
+-      onError("PC server connection failed: $message")
++      onError("Remote server connection failed: $message")
+       return StreamOutcome.Failed(message)
+     } finally {
+       activeConnection = null
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteBenchmarkRunner.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteBenchmarkRunner.kt
+index fc907b6..3b97ed8 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteBenchmarkRunner.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteBenchmarkRunner.kt
+@@ -28,7 +28,7 @@ import java.net.URL
+ private const val TAG = "RemoteBenchmark"
+ 
+ /**
+- * Measures one benchmark turn against the PC server over streaming, mirroring what the LiteRT-LM
++ * Measures one benchmark turn against the remote server over streaming, mirroring what the LiteRT-LM
+  * native `benchmark()` reports for on-device models: time to first token, decode throughput, and
+  * an estimated prefill throughput (prompt tokens / time-to-first-token).
+  */
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt
+index a7b6002..c406815 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt
+@@ -28,7 +28,7 @@ import com.google.ai.edge.gallery.data.RuntimeType
+ import com.google.ai.edge.gallery.data.ValueType
+ 
+ /**
+- * Builds [Model] entries for the BYOK server so PC-hosted models appear in the app's native
++ * Builds [Model] entries for the remote (BYOK) server so its models appear in the app's native
+  * model lists and can be switched with the existing model picker UI.
+  */
+ object RemoteModelFactory {
+@@ -43,7 +43,7 @@ object RemoteModelFactory {
+   val placeholderTaskIds =
+     listOf(BuiltInTaskId.LLM_CHAT, BuiltInTaskId.LLM_PROMPT_LAB)
+ 
+-  /** Tasks detected PC models are injected into. */
++  /** Tasks detected remote models are injected into. */
+   val modelTaskIds =
+     listOf(BuiltInTaskId.LLM_CHAT, BuiltInTaskId.LLM_PROMPT_LAB)
+ 
+@@ -53,7 +53,7 @@ object RemoteModelFactory {
+   fun isRemoteModelName(name: String): Boolean = name.startsWith(REMOTE_MODEL_NAME_PREFIX)
+ 
+   /**
+-   * The always-present "Connect to a PC server" entry. Initializing it fails with a helpful
++   * The always-present "Connect to a remote server" entry. Initializing it fails with a helpful
+    * error until the user configures a server, mirroring how un-downloaded on-device models
+    * surface a download panel.
+    */
+@@ -61,13 +61,14 @@ object RemoteModelFactory {
+     val model =
+       Model(
+         name = PLACEHOLDER_MODEL_NAME,
+-        displayName = "PC server (BYOK)",
++        displayName = "Remote models",
+         info =
+-          "**Bring your own key.** Point the app at an OpenAI-compatible server on your " +
+-            "network — llama.cpp server, LM Studio, Ollama, vLLM, OpenRouter, ... — and the " +
+-            "models it hosts appear here, ready to chat, benchmark, and (experimentally) use " +
+-            "agent tools.\n\nOpen the **PC server (BYOK)** settings from this model's top bar " +
+-            "to enter the base URL and API key.",
++          "**Remote models.** Point the app at any OpenAI-compatible server — llama.cpp " +
++            "server, LM Studio, Ollama or vLLM on your network, or an OpenAI-compatible API " +
++            "provider (OpenRouter, ...) with your own API key — and the models it hosts appear " +
++            "here, ready to chat, benchmark, and (experimentally) use agent tools.\n\nOpen the " +
++            "**Remote models** settings from this model's top bar to enter the base URL and " +
++            "(optional) API key.",
+         // The gear button in the model page top bar requires non-empty configs; sliders keep it
+         // visible for the placeholder entry too.
+         configs =
+@@ -98,10 +99,10 @@ object RemoteModelFactory {
+         name = remoteModelName(modelId),
+         displayName = modelId,
+         info =
+-          "Served by **${profile.name}** over the local network.\n\n" +
++          "Served by **${profile.name}**.\n\n" +
+             "- Server: `${profile.baseUrl}`\n" +
+             "- Model id: `$modelId`\n\n" +
+-            "Use the **PC server (BYOK)** settings in the top bar to switch servers, refresh " +
++            "Use the **Remote models** settings in the top bar to switch servers, refresh " +
+             "the detected model list, or toggle the experimental agent-tools support.",
+         configs = configs,
+         llmProfile = LlmProfile(maxTokens = 8192),
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt
+index f000fe7..4394700 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt
+@@ -68,7 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.google.ai.edge.gallery.R
+ 
+ /**
+- * PC server (BYOK) settings dialog. Mirrors the app's existing settings-dialog design language
++ * Remote models settings dialog. Mirrors the app's existing settings-dialog design language
+  * (see `ui/home/SettingsDialog.kt`): a plain `Dialog` with labeled text fields, switches, radio
+  * rows, and theme-aware status colors.
+  *
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsViewModel.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsViewModel.kt
+index e801671..f6f1a35 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsViewModel.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsViewModel.kt
+@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.launch
+ 
+-/** Backs the PC server (BYOK) settings dialog. */
++/** Backs the Remote models settings dialog. */
+ @HiltViewModel
+ class RemoteServerSettingsViewModel
+ @Inject
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt
+index 4b8caa9..1f27504 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt
+@@ -27,7 +27,7 @@ private const val TAG = "RemoteToolBridge"
+ 
+ /**
+  * Bridges the app's LiteRT-LM [ToolProvider] objects into OpenAI function-calling JSON so that
+- * skills and MCP tools work with PC-hosted models (experimental, behind a feature flag).
++ * skills and MCP tools work with remote models (experimental, behind a feature flag).
+  *
+  * The LiteRT-LM SDK builds its tool descriptors with OpenAI-compatible JSON internally
+  * (`InternalJsonTool.getToolDescription()` and `ToolCall.toJson()` both emit
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/common/ModelPageAppBar.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/common/ModelPageAppBar.kt
+index b7d28d2..d60050e 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/common/ModelPageAppBar.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/common/ModelPageAppBar.kt
+@@ -124,7 +124,7 @@ fun ModelPageAppBar(
+ ) {
+   var showConfigDialog by remember { mutableStateOf(false) }
+   // OpenEdge Gallery fork: sampling dialog for remote (BYOK) models, reachable from the
+-  // PC server settings dialog.
++  // Remote models settings dialog.
+   var showSamplingDialog by remember { mutableStateOf(false) }
+   val remoteServerHealth by
+     modelManagerViewModel.remoteServerRepository.health.collectAsStateWithLifecycle()
+@@ -204,7 +204,7 @@ fun ModelPageAppBar(
+           ) {
+             RemoteServerStatusDot(health = remoteServerHealth)
+             Text(
+-              text = model.remoteModelId().ifBlank { "PC server (BYOK)" },
++              text = model.remoteModelId().ifBlank { "Remote models" },
+               style = MaterialTheme.typography.labelSmall,
+               color = MaterialTheme.colorScheme.onSurfaceVariant,
+               maxLines = 1,
+@@ -240,7 +240,7 @@ fun ModelPageAppBar(
+           configButtonOffset = (-40).dp
+         }
+         if (showConfigButton) {
+-          // OpenEdge Gallery fork: the gear on a remote (BYOK) model opens the PC server
++          // OpenEdge Gallery fork: the gear on a remote (BYOK) model opens the Remote models
+           // settings even before the model is "initialized", because configuring the server is
+           // what makes initialization succeed.
+           val enableConfigButton =
+@@ -341,7 +341,7 @@ fun ModelPageAppBar(
+   // Config dialog.
+   if (showConfigDialog) {
+     if (model.isRemoteOpenAi) {
+-      // OpenEdge Gallery fork: BYOK models get the PC server settings dialog instead of the
++      // OpenEdge Gallery fork: BYOK models get the Remote models settings dialog instead of the
+       // regular sampling config dialog.
+       RemoteServerSettingsDialog(
+         onDismissed = { showConfigDialog = false },
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt
+index a72fdb4..ba43141 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt
+@@ -374,7 +374,7 @@ constructor(
+   private val ossModelImportLogger: OssModelImportLogger,
+   // OpenEdge Gallery fork: BYOK remote server support. The default keeps upstream's secondary
+   // constructors (test/preview paths) compiling unchanged: they get an unconfigured in-memory
+-  // repository whose only effect is the always-present "PC server (BYOK)" placeholder entry.
++  // repository whose only effect is the always-present "Remote models" placeholder entry.
+   val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository =
+     com.google.ai.edge.gallery.remote.RemoteServerRepository.createUnconfiguredFallback(context),
+   internal val ttsSettingsRepository: TtsSettingsRepository,
+@@ -2515,7 +2515,7 @@ constructor(
+ 
+   /**
+    * OpenEdge Gallery fork: re-injects BYOK remote model entries after the server settings or the
+-   * detected model list changed (called by the PC server settings dialog on save).
++   * detected model list changed (called by the Remote models settings dialog on save).
+    */
+   fun refreshRemoteModels() {
+     val curTasks = getActiveCustomTasks().map { it.task }
+@@ -2654,7 +2654,7 @@ constructor(
+       }
+     }
+ 
+-    // OpenEdge Gallery fork: inject BYOK remote (PC-hosted) model entries, mirroring the
++    // OpenEdge Gallery fork: inject BYOK remote model entries, mirroring the
+     // imported-models flow above. The placeholder entry is always present so the connection
+     // settings stay reachable; one entry per model id discovered on the server. Remote entries
+     // are purged first because Task objects are singletons shared across refreshes.
+diff --git a/Android/src/app/src/main/res/values/strings_remote.xml b/Android/src/app/src/main/res/values/strings_remote.xml
+index 90ce567..04e88da 100644
+--- a/Android/src/app/src/main/res/values/strings_remote.xml
++++ b/Android/src/app/src/main/res/values/strings_remote.xml
+@@ -8,12 +8,12 @@
+     <string name="remote_config_api_key">API key</string>
+     <string name="remote_config_model_id">Model ID</string>
+ 
+-    <string name="remote_settings_title">PC server (BYOK)</string>
+-    <string name="remote_settings_desc">Connect to an OpenAI-compatible server on your network (llama.cpp, LM Studio, Ollama, vLLM, OpenRouter, ...)</string>
+-    <string name="remote_settings_base_url_label">Base URL (e.g. http://192.168.1.20:8080/v1)</string>
++    <string name="remote_settings_title">Remote models</string>
++    <string name="remote_settings_desc">Connect to any OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, OpenRouter, ...) — self-hosted on your network or a hosted API provider — and the models it hosts appear here automatically.</string>
++    <string name="remote_settings_base_url_label">Base URL (e.g. http://192.168.1.20:8080/v1 or https://openrouter.ai/api/v1)</string>
+     <string name="remote_settings_api_key_label">API key (leave empty if not required)</string>
+     <string name="remote_settings_tools_label">Agent tools (experimental)</string>
+-    <string name="remote_settings_tools_desc">Let skills and MCP tools work with PC-hosted models via OpenAI function calling</string>
++    <string name="remote_settings_tools_desc">Let skills and MCP tools work with remote models via OpenAI function calling</string>
+     <string name="remote_settings_fetch_models">Detect models</string>
+     <string name="remote_settings_saving">Saving…</string>
+     <string name="remote_settings_close">Close</string>
+@@ -24,7 +24,7 @@
+     <string name="remote_status_up">Connected (%1$d ms)</string>
+     <string name="remote_status_down">Offline: %1$s</string>
+     <string name="remote_status_no_models">Connected, but no models detected yet</string>
+-    <string name="remote_error_not_configured">Remote server not configured. Open the PC server (BYOK) settings and enter the base URL of an OpenAI-compatible server (e.g. http://192.168.1.20:8080/v1).</string>
+-    <string name="remote_error_no_active_model">No model selected on the PC server. Open the PC server (BYOK) settings and pick one of the detected models.</string>
++    <string name="remote_error_not_configured">Remote server not configured. Open the Remote models settings and enter the base URL of an OpenAI-compatible server (e.g. http://192.168.1.20:8080/v1).</string>
++    <string name="remote_error_no_active_model">No model selected on the remote server. Open the Remote models settings and pick one of the detected models.</string>
+     <string name="remote_models_chip_n">Models on server: %1$d</string>
+ </resources>
+diff --git a/BYOK.md b/BYOK.md
+index ca3f2f4..740c06e 100644
+--- a/BYOK.md
++++ b/BYOK.md
+@@ -1,10 +1,10 @@
+ # OpenEdge Gallery — BYOK (bring your own key) fork of google-ai-edge/gallery
+ 
+-This fork adds **remote, PC-hosted models** to the AI Edge Gallery app. Point it at any
++This fork adds **remote models** to the AI Edge Gallery app. Point it at any
+ **OpenAI-compatible server** (llama.cpp `llama-server`, LM Studio, Ollama, vLLM, OpenRouter, ...)
+-running on a PC in the same network, enter the base URL + API key, and the models that server
+-hosts appear in the app's native model lists — ready for chat, Prompt Lab, benchmarking and
+-(experimentally) agent tools with skills and MCP.
++— self-hosted on a PC in your network or a hosted API provider — enter the base URL + API key,
++and the models that server hosts appear in the app's native model lists — ready for chat,
++Prompt Lab, benchmarking and (experimentally) agent tools with skills and MCP.
+ 
+ On-device LiteRT-LM models keep working exactly as upstream. Nothing was removed.
+ 
+@@ -31,8 +31,8 @@ llama-server -m /path/to/model.gguf --host 0.0.0.0 --port 8080 --jinja
+ ### 2. Connect the phone
+ 
+ 1. Phone and PC on the same Wi-Fi/router (same subnet).
+-2. Open the app → pick the **PC server (BYOK)** entry in AI Chat.
+-3. Tap the gear (top right) → **PC server (BYOK)** dialog opens.
++2. Open the app → pick the **Remote models** entry in AI Chat.
++3. Tap the gear (top right) → **Remote models** dialog opens.
+ 4. Enter `http://<pc-ip>:8080/v1` (API key only if your server requires one).
+ 5. Tap **Detect models** → pick a model → **Save**.
+ 
+@@ -46,6 +46,15 @@ every 15 seconds and re-probed on save.
+ The first time llama-server opens a port, Windows Defender asks for permission — allow it on
+ **private networks**. Linux users: `sudo ufw allow 8080/tcp` if ufw is enabled.
+ 
++## Naming (deliberate choice)
++
++The app UI consistently says **Remote models** — intentionally vague about where the server
++runs. A "remote model" can be served by your own hardware (llama.cpp, Ollama, LM Studio or
++vLLM on the same router) **or** by a hosted OpenAI-compatible API provider behind your own
++API key (OpenRouter, Together, ...) — both are first-class and the UI never prefers one
++wording over the other. "BYOK" (bring your own key / server) appears only in this document
++and in code comments as the internal shorthand; users never see it.
++
+ ## Features
+ 
+ | Feature | Status |
+-- 
+2.47.3
+

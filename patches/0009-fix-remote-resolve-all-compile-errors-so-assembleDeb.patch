@@ -1,0 +1,244 @@
+From 26682a07ee6ae5ec9f115792514fce396dfec04b Mon Sep 17 00:00:00 2001
+From: OpenEdge Gallery <openedge@localhost>
+Date: Mon, 30 Nov 2026 14:46:57 +0000
+Subject: [PATCH 09/10] fix(remote): resolve all compile errors so
+ assembleDebug builds green
+
+Verified by building :app:assembleDebug against Android SDK 37 (AGP 9.0.1,
+Gradle 9.2.1, JDK 21). Changes:
+
+- RemoteServerRepository: restore the closing brace of the profiles map
+  lambda in saveSettings' updateData block (a single missing brace broke
+  K2 parsing for the whole class and cascaded into bogus errors);
+  add createUnconfiguredFallback() + in-memory DataStore so upstream's
+  secondary ModelManagerViewModel constructors compile unchanged.
+- OpenAiCompatModelHelper: use the SDK's public Message.model() factory
+  (the Message constructor is internal); nullable-safe toFloat() for
+  benchmark stats like upstream's BenchmarkInfo.toInferenceBenchmark();
+  read conversation-scoped toolsJson (was wrongly instance.toolsJson);
+  sum token estimates directly for prompt token counting; keep the
+  Contents import (used in LlmModelHelper signatures).
+- RemoteToolBridge: call jsonTool.getToolDescription() explicitly (plain
+  function, not a val, so Kotlin property syntax does not apply).
+- RemoteModelFactory: carry local copies of upstream's file-private
+  temperature/topP slider config creators (same keys, bounds, types) so
+  the sampling sliders match the native models' UI exactly.
+- RemoteServerSettingsDialog: positional detectModels() args.
+- ModelManagerViewModel: give the injected RemoteServerRepository a
+  default (unconfigured fallback) to keep test/preview constructors.
+---
+ .../gallery/remote/OpenAiCompatModelHelper.kt | 17 ++++----
+ .../edge/gallery/remote/RemoteModelFactory.kt | 42 ++++++++++++++++++-
+ .../gallery/remote/RemoteServerRepository.kt  | 34 ++++++++++++++-
+ .../remote/RemoteServerSettingsDialog.kt      |  2 +-
+ .../edge/gallery/remote/RemoteToolBridge.kt   |  4 +-
+ .../ui/modelmanager/ModelManagerViewModel.kt  |  7 +++-
+ 6 files changed, 90 insertions(+), 16 deletions(-)
+
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt
+index a1a927c..440642d 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/OpenAiCompatModelHelper.kt
+@@ -187,8 +187,8 @@ class OpenAiConversation(
+           InferenceBenchmark(
+             prefillTokenCount = stats.promptTokenCount.takeIf { it > 0 },
+             decodeTokenCount = stats.outputTokenCount.takeIf { it > 0 },
+-            prefillSpeedTps = stats.prefillTokensPerSecond.takeIf { it > 0.0 }.toFloat(),
+-            decodeSpeedTps = stats.decodeTokensPerSecond.takeIf { it > 0.0 }.toFloat(),
++            prefillSpeedTps = stats.prefillTokensPerSecond.takeIf { it > 0.0 }?.toFloat(),
++            decodeSpeedTps = stats.decodeTokensPerSecond.takeIf { it > 0.0 }?.toFloat(),
+           )
+         }
+     }
+@@ -210,10 +210,8 @@ class OpenAiConversation(
+     history.add(OpenAiChatEntry(role = "user", content = prompt))
+     history.add(OpenAiChatEntry(role = "assistant", content = reply))
+     tokenCount.addAndGet(estimateRemoteTokens(prompt) + estimateRemoteTokens(reply))
+-    return Message(
+-      Role.MODEL,
+-      Contents.of(reply),
+-    )
++    // Message's constructor is internal to the SDK; the public companion factory is the way in.
++    return Message.model(reply)
+   }
+ 
+   /**
+@@ -405,7 +403,7 @@ class OpenAiConversation(
+             if (deltaCount > 0) deltaCount else estimateRemoteTokens(fullText.toString()),
+           promptTokenCount =
+             if (promptTokens > 0) promptTokens
+-            else estimateRemoteTokens(entries.sumOf { it.content }),
++            else entries.sumOf { it.tokenEstimate() },
+         )
+       tokenCount.addAndGet(estimateRemoteTokens(fullText.toString()))
+ 
+@@ -526,8 +524,9 @@ class OpenAiConversation(
+         add("messages", messages)
+         addProperty("stream", stream)
+       }
+-    if (instance.toolsJson != null) {
+-      body.add("tools", instance.toolsJson)
++    // OpenAI tools array for this conversation (built once from the app's ToolProviders).
++    if (toolsJson != null) {
++      body.add("tools", toolsJson)
+     }
+     val effectiveMaxTokens = maxTokensOverride ?: instance.maxTokens
+     if (effectiveMaxTokens > 0) {
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt
+index c4ff1c4..a7b6002 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteModelFactory.kt
+@@ -23,9 +23,9 @@ import com.google.ai.edge.gallery.data.LlmProfile
+ import com.google.ai.edge.gallery.data.Model
+ import com.google.ai.edge.gallery.data.ModelDownloadStatus
+ import com.google.ai.edge.gallery.data.ModelDownloadStatusType
++import com.google.ai.edge.gallery.data.NumberSliderConfig
+ import com.google.ai.edge.gallery.data.RuntimeType
+-import com.google.ai.edge.gallery.data.createTemperatureSliderConfig
+-import com.google.ai.edge.gallery.data.createTopPSliderConfig
++import com.google.ai.edge.gallery.data.ValueType
+ 
+ /**
+  * Builds [Model] entries for the BYOK server so PC-hosted models appear in the app's native
+@@ -137,4 +137,42 @@ object RemoteModelFactory {
+   /** Download status for remote entries: always "ready", mirroring system-managed runtimes. */
+   fun readyDownloadStatus(): ModelDownloadStatus =
+     ModelDownloadStatus(status = ModelDownloadStatusType.SUCCEEDED)
++
++  // ---------------------------------------------------------------------------
++  // Slider configs. Upstream's createTemperatureSliderConfig/createTopPSliderConfig in
++  // data/Config.kt are file-private, so the fork carries byte-identical local copies here
++  // (same keys, bounds and value types) to keep the sampling sliders consistent with the
++  // native models' UI.
++  // ---------------------------------------------------------------------------
++
++  private const val MIN_TOPP = 0.0f
++  private const val MAX_TOPP = 1.0f
++  private const val MIN_TEMPERATURE = 0.0f
++  private const val MAX_TEMPERATURE = 2.0f
++
++  private fun createTopPSliderConfig(
++    key: com.google.ai.edge.gallery.data.ConfigKey = com.google.ai.edge.gallery.data.ConfigKeys.TOPP,
++    defaultValue: Float = com.google.ai.edge.gallery.data.DEFAULT_TOPP,
++  ): NumberSliderConfig =
++    NumberSliderConfig(
++      key = key,
++      sliderMin = MIN_TOPP,
++      sliderMax = MAX_TOPP,
++      defaultValue = defaultValue,
++      valueType = ValueType.FLOAT,
++    )
++
++  private fun createTemperatureSliderConfig(
++    key: com.google.ai.edge.gallery.data.ConfigKey =
++      com.google.ai.edge.gallery.data.ConfigKeys.TEMPERATURE,
++    sliderMax: Float = MAX_TEMPERATURE,
++    defaultValue: Float = com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE,
++  ): NumberSliderConfig =
++    NumberSliderConfig(
++      key = key,
++      sliderMin = MIN_TEMPERATURE,
++      sliderMax = sliderMax,
++      defaultValue = defaultValue,
++      valueType = ValueType.FLOAT,
++    )
+ }
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt
+index e665f06..840a5e8 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt
+@@ -175,7 +175,7 @@ constructor(
+                 } else {
+                   current
+                 }
+-              ),
++              },
+           )
+         }
+         _settings.value = remoteServerDataStore.data.first()
+@@ -271,4 +271,36 @@ constructor(
+   }
+ 
+   private fun now(): Long = System.currentTimeMillis()
++
++  companion object {
++    /**
++     * Minimal unconfigured instance for construction paths that bypass Hilt (upstream's
++     * secondary [com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel] constructors
++     * used by tests and previews). Backed by an in-memory store; never touches disk.
++     */
++    fun createUnconfiguredFallback(@ApplicationContext context: Context): RemoteServerRepository =
++      RemoteServerRepository(
++        appContext = context,
++        remoteServerDataStore = InMemoryDataStore(RemoteServerState()),
++        ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
++      )
++  }
++}
++
++/** Tiny in-memory [DataStore] used by [RemoteServerRepository.createUnconfiguredFallback]. */
++private class InMemoryDataStore<T>(initial: T) : DataStore<T> {
++  private val state = MutableStateFlow(initial)
++
++  override val data: kotlinx.coroutines.flow.Flow<T>
++    get() = state
++
++  override suspend fun updateData(transform: suspend (t: T) -> T): T {
++    while (true) {
++      val current = state.value
++      val next = transform(current)
++      if (state.compareAndSet(current, next)) {
++        return next
++      }
++    }
++  }
+ }
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt
+index 6b32a2f..f000fe7 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettingsDialog.kt
+@@ -107,7 +107,7 @@ fun RemoteServerSettingsDialog(
+ 
+   fun onDetectClicked() {
+     // Probe with the typed values so results appear before anything is saved.
+-    viewModel.detectModels(baseUrl = baseUrlInput, apiKey = apiKeyInput)
++    viewModel.detectModels(baseUrlInput, apiKeyInput)
+   }
+ 
+   AlertDialog(
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt
+index 03f361c..4b8caa9 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteToolBridge.kt
+@@ -61,7 +61,9 @@ object RemoteToolBridge {
+       val toolMap = provideTools(provider) ?: continue
+       for ((_, jsonTool) in toolMap) {
+         try {
+-          val descriptor = jsonTool.toolDescription
++          // InternalJsonTool declares getToolDescription() as a plain function (not a val), so
++          // Kotlin property syntax does not apply — call the getter directly.
++          val descriptor = jsonTool.getToolDescription()
+           when {
+             descriptor == null -> continue
+             descriptor.has("function") -> array.add(descriptor)
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt
+index 90b5680..a72fdb4 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelManagerViewModel.kt
+@@ -372,8 +372,11 @@ constructor(
+   @ApplicationContext internal val context: Context,
+   protected val downloaders: Map<RuntimeType, @JvmSuppressWildcards ModelDownloader>,
+   private val ossModelImportLogger: OssModelImportLogger,
+-  // OpenEdge Gallery fork: BYOK remote server support.
+-  val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository,
++  // OpenEdge Gallery fork: BYOK remote server support. The default keeps upstream's secondary
++  // constructors (test/preview paths) compiling unchanged: they get an unconfigured in-memory
++  // repository whose only effect is the always-present "PC server (BYOK)" placeholder entry.
++  val remoteServerRepository: com.google.ai.edge.gallery.remote.RemoteServerRepository =
++    com.google.ai.edge.gallery.remote.RemoteServerRepository.createUnconfiguredFallback(context),
+   internal val ttsSettingsRepository: TtsSettingsRepository,
+   internal val asrSettingsRepository: AsrSettingsRepository,
+   internal val asrServiceProvider: AsrServiceProvider,
+-- 
+2.47.3
+

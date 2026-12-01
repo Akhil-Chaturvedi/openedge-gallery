@@ -1,0 +1,130 @@
+name: bootstrap-fork-branch
+
+# Reconstructs the `byok-remote-models` branch on GitHub's infrastructure:
+# clones upstream google-ai-edge/gallery at the fork's base commit, applies the
+# patch series in `patches/` with `git am` (preserving per-patch commit history),
+# pushes the branch, then builds both ABI APKs as artifacts.
+#
+# Note: the fork branch intentionally carries no .github/workflows files.
+# GITHUB_TOKEN is not allowed to create or update workflow files, so pushing
+# them would be rejected. All CI lives on the default branch (main) and runs
+# via workflow_dispatch / pull_request. Safe to re-run: the push force-updates
+# a freshly reconstructed branch.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: https://github.com/google-ai-edge/gallery.git
+  BASE_COMMIT: e4624eb
+  FORK_BRANCH: byok-remote-models
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repo (patches + workflows + docs)
+        uses: actions/checkout@v4
+
+      - name: Configure git
+        run: |
+          git config --global user.name "OpenEdge Gallery fork"
+          git config --global user.email "noreply@github.com"
+
+      - name: Clone upstream and check out base commit
+        run: |
+          git clone "$UPSTREAM_REPO" upstream
+          cd upstream
+          git checkout "$BASE_COMMIT"
+          git checkout -b "$FORK_BRANCH"
+
+      - name: Apply patch series
+        working-directory: upstream
+        run: |
+          git am --3way ../patches/*.patch
+          git log --oneline -n 15
+
+      - name: Enable per-ABI APK split for CI packaging
+        working-directory: upstream
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+          p = pathlib.Path("Android/src/app/build.gradle.kts")
+          s = p.read_text()
+          anchor = 'packaging { jniLibs { pickFirsts.add("**/liblitertlm_jni.so") } }'
+          assert anchor in s, "anchor not found in build.gradle.kts"
+          block = (
+              anchor
+              + "\n"
+              + "        // OpenEdge Gallery fork: CI builds a single arm64-v8a APK. This matches\n"
+              + "        // upstream, whose native libraries (LiteRT-LM, ML Kit tasks) ship 64-bit\n"
+              + "        // ARM only and whose official releases are per-SoC arm64 builds.\n"
+              + "        splits {\n"
+              + "            abi {\n"
+              + "                isEnable = true\n"
+              + "                reset()\n"
+              + "                include(\"arm64-v8a\")\n"
+              + "                isUniversalApk = false\n"
+              + "            }\n"
+              + "        }"
+          )
+          p.write_text(s.replace(anchor, block, 1))
+          print("ABI split block inserted")
+          EOF
+
+      - name: Strip workflow files and add docs to the fork branch
+        run: |
+          # GITHUB_TOKEN cannot push changes under .github/workflows
+          git -C upstream rm -r --quiet .github/workflows 2>/dev/null || rm -rf upstream/.github
+          cp README.md BYOK.md upstream/
+          cd upstream
+          git add -A
+          git commit -m "docs: fork README and BYOK guide (CI workflows live on the default branch)"
+
+      - name: Push fork branch
+        working-directory: upstream
+        run: git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$FORK_BRANCH"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle (with dependency caching)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build arm64-v8a debug APK
+        working-directory: upstream/Android/src
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Rename APK for the rolling release
+        run: |
+          cd upstream/Android/src/app/build/outputs/apk/debug
+          for f in *arm64-v8a*.apk; do mv "$f" "openedge-gallery-latest-arm64-v8a-debug.apk"; done
+          ls -la
+
+      - name: Publish rolling latest-debug release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          name: latest-debug
+          prerelease: true
+          make_latest: false
+          body: |
+            Rolling debug build of the byok-remote-models branch, replaced on every
+            successful bootstrap-fork-branch run. Debug-signed; Android shows an
+            install warning on sideload, which is expected for self-built apps.
+            - arm64-v8a: for any 64-bit ARM phone (all devices from roughly 2019 onward)
+          files: |
+            upstream/Android/src/app/build/outputs/apk/debug/openedge-gallery-latest-arm64-v8a-debug.apk
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openedge-gallery-arm64-v8a-debug
+          path: upstream/Android/src/app/build/outputs/apk/debug/*arm64-v8a*.apk
+          if-no-files-found: error
