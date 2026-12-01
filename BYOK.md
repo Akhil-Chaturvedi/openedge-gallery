@@ -67,10 +67,23 @@ and in code comments as the internal shorthand; users never see it.
 | `reasoning_content` → thinking channel (llama.cpp/vLLM) | stable |
 | Agent Chat (skills + MCP tools) over the network via OpenAI function calling | experimental flag |
 
-## Build
+## Get the APK
 
-Same as upstream (Android Studio, JDK 21): open `Android/src`, let Gradle sync, run the `app`
-configuration. Requires no extra SDK keys (Firebase/google-services is `apply false` upstream).
+GitHub Actions builds the app — no local build needed. The repo's **Releases** page has a
+rolling `latest-debug` release with the APK, replaced on every successful
+`bootstrap-fork-branch` run:
+`openedge-gallery-latest-arm64-v8a-debug.apk` (any 64-bit ARM phone, i.e. all devices
+from roughly 2019 onward). The app is arm64-v8a only, matching upstream: its native
+libraries ship 64-bit ARM only and Google's official releases are per-SoC arm64 builds.
+The APK also appears under each run's **Artifacts**. Running `build-release-apks` with a
+version input additionally creates a tagged GitHub Release. APKs are debug-signed; the
+sideload install warning Android shows is expected for self-built apps.
+
+## Build locally
+
+Optional — same as upstream (Android Studio, JDK 21): open `Android/src`, let Gradle
+sync, run the `app` configuration. Requires no extra SDK keys (Firebase/google-services
+is `apply false` upstream). Local builds are not ABI-split; CI builds are.
 
 ## Architecture (kept deliberately fork-friendly)
 
@@ -99,6 +112,13 @@ future upstream commits merge with minimal conflicts:
 - `AndroidManifest.xml` — launcher name, cleartext config for LAN HTTP
 
 ## Pulling upstream updates
+
+Automatic: run the `sync-upstream` workflow (Actions tab → sync-upstream → Run workflow;
+also runs weekly). A clean merge is pushed to `byok-remote-models` automatically; on
+conflict the workflow aborts and lists the conflicted files in its summary, pushing
+nothing.
+
+Manual equivalent:
 
 ```bash
 git remote add upstream https://github.com/google-ai-edge/gallery.git

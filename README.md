@@ -1,93 +1,137 @@
-# Google AI Edge Gallery ✨
+# OpenEdge Gallery
 
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/google-ai-edge/gallery)](https://github.com/google-ai-edge/gallery/releases)
+A fork of [google-ai-edge/gallery](https://github.com/google-ai-edge/gallery) that adds
+**remote models**: chat, Prompt Lab, benchmarking and (experimentally) agent tools can run
+against any OpenAI-compatible server — llama.cpp `llama-server`, LM Studio, Ollama, vLLM,
+or hosted providers like OpenRouter — by entering a base URL and API key. Models hosted on
+a PC on the same network and models behind a hosted API both work; the app deliberately
+calls both "Remote models" without distinguishing them.
 
-**Explore, Experience, and Evaluate the Future of On-Device Generative AI with Google AI Edge.**
+Upstream functionality is unchanged: on-device LiteRT-LM models (.litertlm downloads,
+AI Chat, Ask Image, AI Video, benchmarks) work exactly as in the upstream app.
 
-AI Edge Gallery is the premier destination for running the world's most powerful open-source Large Language Models (LLMs) on your mobile device. Experience high-performance Generative AI directly on your hardware—fully offline, private, and lightning-fast.
+- Setup and daily use: see [BYOK.md](BYOK.md)
+- Upstream project: https://github.com/google-ai-edge/gallery (Apache 2.0; all upstream
+  copyright headers intact, applicationId unchanged)
 
-**Now Featuring: [XR Language Teacher](https://developers.googleblog.com/on-device-speech-recognition-and-text-to-speech-in-google-ai-edge-gallery/)**
+## What changed vs upstream
 
-The latest version brings official support for the newly released EmbeddingGemma 2 model. With this release, we bring cutting edge, multimodal semantic search running 100% on your device. Try out these new capabilities in our new features Instant Media Search and Video Moment Finder.
+The entire fork is +2,700 / -5 lines over 20 files. All logic lives in a new
+`remote/` package; upstream files are touched only with small additive edits, each
+tagged `OpenEdge Gallery fork` in a comment. The only deleted upstream lines are the app
+label (renamed Edge Gallery → OpenEdge Gallery) and two logic lines refactored to add a
+remote-model branch. Git history is upstream's full history plus this fork's commits on
+top of upstream commit `e4624eb`, so `git merge upstream/main` works normally.
 
+| Change | Where |
+| --- | --- |
+| `RuntimeType.REMOTE_OPENAI` with all download flags off | `data/ModelEnums.kt`, `data/BackendSpec.kt`, `data/Model.kt` |
+| Runtime routing (one branch) | `runtime/ModelHelperExt.kt` |
+| OpenAI-compatible SSE streaming client, client-side history, tool-call loop | `remote/OpenAiCompatModelHelper.kt` (new) |
+| Server profile persistence, health probing, `GET /v1/models` discovery | `remote/RemoteServerRepository.kt` (new) |
+| OpenAI `tools` JSON bridge over LiteRT-LM `ToolProvider` descriptors | `remote/RemoteToolBridge.kt` (new) |
+| One model entry per detected server model, injected into existing lists | `remote/RemoteModelFactory.kt` (new), `ui/modelmanager/ModelManagerViewModel.kt` |
+| Network benchmark (TTFT, decode tok/s, prefill tok/s) | `remote/RemoteBenchmarkRunner.kt` (new), `ui/benchmark/BenchmarkViewModel.kt` |
+| Settings dialog + reachability dot | `remote/RemoteServerSettingsDialog.kt`, `RemoteServerSettingsViewModel.kt` (new), `ui/common/ModelPageAppBar.kt` |
+| Launcher name, cleartext HTTP for LAN endpoints | `AndroidManifest.xml`, `network_security_config.xml` |
 
-| **Install the app today from Google Play** | **Install the app today from App Store** | **Download for macOS** |
-| :--- | :--- | :--- |
-| <a href='https://play.google.com/store/apps/details?id=com.google.ai.edge.gallery'><img alt='Get it on Google Play' height="120" src='https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png'/></a> | <a href="https://apps.apple.com/us/app/google-ai-edge-gallery/id6749645337?itscg=30200&itsct=apps_box_badge&mttnsubad=6749645337" style="display: inline-block;"> <img src="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/black/en-us?releaseDate=1771977600" alt="Download on the App Store" style="width: 244px; height: 88px; vertical-align: middle; object-fit: contain;" /></a> | <a href="https://dl.google.com/google-ai-edge-gallery/macos/dmg/GoogleAIEdgeGallery-0.1.0.dmg"><img alt='Download for macOS' width="257" height="97" src="https://github.com/user-attachments/assets/29c70795-93b3-4e8b-8752-0cad4e413182" /></a> |
+## Feature status
 
-For users without Google Play access, install the apk from the [**latest release**](https://github.com/google-ai-edge/gallery/releases/latest/)
+| Feature | Status |
+| --- | --- |
+| Chat + Prompt Lab against any OpenAI-compatible endpoint | stable |
+| `/v1/models` auto-detection + per-model entries with in-app switching | stable |
+| Streaming with stop button, image attachments (vision servers) | stable |
+| Reachability health dot + auto re-probe (15 s) | stable |
+| Benchmark: TTFT, decode tok/s, prefill tok/s over N network runs | stable |
+| `reasoning_content` → thinking channel (llama.cpp/vLLM) | stable |
+| Agent Chat (skills + MCP tools) over the network via OpenAI function calling | experimental flag |
 
+"Stable" means it compiles, the code paths are complete, and the build was verified
+end-to-end; it does not mean it was tested against every server implementation.
+Tested against: llama.cpp `llama-server`. Agent tools additionally require the server to
+support OpenAI tool calling (llama.cpp needs `--jinja`).
 
-## App Preview
+## Known limitations
 
-<img width="480" alt="01" src="https://github.com/user-attachments/assets/a270ffe9-c557-4f7d-8af1-209868a5cc95" />
-<img width="480" alt="02" src="https://github.com/user-attachments/assets/9480e21a-3545-41b3-945a-29fdf9be3b8d" />
-<img width="480" alt="03" src="https://github.com/user-attachments/assets/d82796c0-4072-4a99-bbe9-bbf3a9e314ff" />
-<img width="480" alt="04" src="https://github.com/user-attachments/assets/2bd59bc5-4b20-4f7a-b44f-6fc3cd217d22" />
-<img width="480" alt="05" src="https://github.com/user-attachments/assets/ebff12e8-60d5-4efa-96dd-2eaa5f5457c4" />
-<img width="480" alt="06" src="https://github.com/user-attachments/assets/c4891c86-e114-44cf-be99-5f948fc77bc3" />
-<img width="480" alt="07" src="https://github.com/user-attachments/assets/7f690bba-fcf9-4926-9142-c4176dc04672" />
-<img width="480" alt="08" src="https://github.com/user-attachments/assets/31f1d25f-f1ec-41bf-bb39-1c5f9a36223d" />
+- APKs from this repo are **debug-signed**. Android will show an install warning on
+  sideload; that is expected for self-built apps. No release keystore is used.
+- **64-bit ARM phones only.** The app's native libraries (LiteRT-LM, ML Kit tasks) ship
+  64-bit ARM only, and Google's official Gallery releases are per-SoC arm64 builds —
+  there is no x86_64 or armeabi-v7a variant anywhere upstream. An APK built for other
+  ABIs would be rejected at install time (`INSTALL_FAILED_NO_MATCHING_ABIS`), and
+  32-bit address space additionally cannot memory-map large LLM weight files.
+- LAN endpoints require cleartext HTTP, which is permitted in
+  `network_security_config.xml` (Android blocks cleartext by default and that config
+  format cannot whitelist arbitrary LAN IPs). Do not expose the server beyond your
+  network, or use HTTPS/Tailscale endpoints.
+- API keys are stored in app-private storage and sent only to the configured base URL.
+- Agent tools are behind an experimental flag; the tool-call loop is client-side and
+  less battle-tested than the chat path.
+- The benchmark numbers for remote models are wall-clock network measurements (TTFT,
+  tok/s from SSE timings), not the on-device kernel benchmark; they measure the network
+  path as well as the model.
 
-## ✨ Core Features
+## Getting an APK
 
-* **Agent Skills**: Transform your LLM from a conversationalist into a proactive assistant. Use the Agent Skills tile to augment model capabilities with tools like Wikipedia for fact-grounding, interactive maps, and rich visual summary cards. You can even load modular skills from a URL or browse community contributions on GitHub Discussions.
+No local build is needed. GitHub Actions builds the app on GitHub's machines.
 
-* **AI Chat with ASR & TTS**: Talk to your model instead of typing. Tap the mic button to dictate your message with on-device speech recognition, and tap the speaker on any reply (or turn on auto-play) to hear it read aloud. Choose your speech recognition and text-to-speech engines, voices, and languages in the chat's Audio settings.
+- **Releases page**: a rolling `latest-debug` release holds the APK and is replaced on
+  every successful `bootstrap-fork-branch` run:
+  - `openedge-gallery-latest-arm64-v8a-debug.apk` — for any 64-bit ARM phone (all
+    devices from roughly 2019 onward)
 
-* **XR Language Teacher**: Learn a new language from the world around you. Point your camera at an object and ask about it by image, voice, or text. Your AI teacher answers in the language you're learning, reads the answer aloud, and turns key words into vocabulary cards you can save and study later. Use it on your phone, or hands-free with supported Android XR glasses.
+The app is built for **arm64-v8a only**, matching upstream: its native libraries
+(LiteRT-LM, ML Kit tasks) ship 64-bit ARM only, and Google's official releases are
+per-SoC arm64 builds with no x86_64 or armeabi-v7a variants. See "Known limitations".
+- **Actions artifacts**: after any `build-debug-apks` run, the same two APKs are under
+  **Artifacts**.
 
-* **Instant Media Search**: Explore your photo library (or built-in sample media) with fast, search-as-you-type natural language queries and image-to-image similarity matching—with zero cloud roundtrips.
+Versioned releases: Actions tab → `build-release-apks` → **Run workflow** with a version
+input (e.g. `v1.0.24-fork.1`). It builds both APKs, creates the tag, and attaches them to
+a GitHub Release.
 
-* **Video Moment Finder**: Pinpoint exact moments inside videos using natural language descriptions. Jump straight to highlighted timestamps on an interactive timeline, trim clips, and save or export your favorite moments
+## Building locally (optional)
 
-* **Ask Image**: Use multimodal power to identify objects, solve visual puzzles, or get detailed descriptions using your device’s camera or photo gallery.
+Same as upstream: open `Android/src` in Android Studio (JDK 21), run the `app`
+configuration. No extra credentials are needed (google-services is `apply false`
+upstream). Local builds are not ABI-split; CI builds are.
 
-* **Audio Scribe**: Transcribe and translate voice recordings into text in real-time using high-efficiency on-device language models.
+## Pulling upstream updates
 
-* **Prompt Lab**: A dedicated workspace to test different prompts and single-turn use cases with granular control over model parameters like temperature and top-k.
+Two ways:
 
-* **Mobile Actions**: Unlock offline device controls and automated tasks powered entirely by a finetune of FunctionGemma 270m.
+- **Automatic**: run the `sync-upstream` workflow (Actions tab → sync-upstream →
+  Run workflow). It merges `upstream/main` into `byok-remote-models` and pushes if the
+  merge is clean. If there are conflicts, the workflow aborts and lists the conflicted
+  files in its summary; nothing is pushed. It also runs weekly on a schedule.
+- **Manual**:
+  ```bash
+  git remote add upstream https://github.com/google-ai-edge/gallery.git
+  git fetch upstream
+  git checkout byok-remote-models
+  git merge upstream/main
+  ```
 
-* **Tiny Garden**: A fun, experimental mini-game that uses natural language to plant and harvest a virtual garden using a finetune of FunctionGemma 270m.
+Conflicts, when they occur, are confined to the files listed in the table above — the
+`remote/` package and workflows are fork-only files and never conflict.
 
-* **Model Management & Benchmark**: Gallery is a flexible sandbox for a wide variety of open-source models. Easily download models from the list or load your own custom models. Manage your model library effortlessly and run benchmark tests to understand exactly how each model performs on your specific hardware.
+## Repo layout (this branch)
 
-* **100% On-Device Privacy**: All model inferences happen directly on your device hardware. No internet is required, ensuring total privacy for your prompts, images, and sensitive data.
+The default branch of this repo is intentionally small: it contains only `patches/`
+(the fork as a `git am`-able patch series), `.github/workflows/`, and the docs. The full
+source lives on the `byok-remote-models` branch, reconstructed by the
+`bootstrap-fork-branch` workflow from upstream `e4624eb` + `patches/*.patch`; that
+workflow also builds both ABI APKs. To rebuild the branch, re-run the workflow — it is
+safe to re-run (it force-pushes a fresh reconstruction).
 
-## 🏁 Get Started in Minutes!
+The fork branch carries **no** `.github/workflows` files by design: GitHub's default
+`GITHUB_TOKEN` is not permitted to create or update workflow files, so a push containing
+them would be rejected. All CI therefore lives on this default branch and runs on
+dispatch (`build-debug-apks`, `build-release-apks`, `sync-upstream`) or pull request
+(`build-debug-apks`). If a `sync-upstream` merge brings upstream workflow files back,
+the workflow removes them before pushing.
 
-1. **Check OS Requirement**: Android 12 and up, and iOS 17 and up.
-2.  **Download the App:**
-    - Install the app from [Google Play](https://play.google.com/store/apps/details?id=com.google.ai.edge.gallery) or [App Store](https://apps.apple.com/us/app/google-ai-edge-gallery/id6749645337).
-    - For users without Google Play access: install the apk from the [**latest release**](https://github.com/google-ai-edge/gallery/releases/latest/)
-3.  **Install & Explore:** For detailed installation instructions (including for corporate devices) and a full user guide, head over to our [**Project Wiki**](https://github.com/google-ai-edge/gallery/wiki)!
+## License
 
-## 🛠️ Technology Highlights
-
-*   **Google AI Edge:** Core APIs and tools for on-device ML.
-*   **LiteRT:** Lightweight runtime for optimized model execution.
-*   **Hugging Face Integration:** For model discovery and download.
-
-## ⌨️ Development
-
-Check out the [development notes](DEVELOPMENT.md) for instructions about how to build the app locally.
-
-## 🤝 Feedback
-
-This is an **experimental Beta release**, and your input is crucial!
-
-*   🐞 **Found a bug?** [Report it here!](https://github.com/google-ai-edge/gallery/issues/new?assignees=&labels=bug&template=bug_report.md&title=%5BBUG%5D)
-*   💡 **Have an idea?** [Suggest a feature!](https://github.com/google-ai-edge/gallery/issues/new?assignees=&labels=enhancement&template=feature_request.md&title=%5BFEATURE%5D)
-
-## 📄 License
-
-Licensed under the Apache License, Version 2.0. See the [LICENSE](LICENSE) file for details.
-
-## 🔗 Useful Links
-
-*   [**Project Wiki (Detailed Guides)**](https://github.com/google-ai-edge/gallery/wiki)
-*   [Hugging Face LiteRT Community](https://huggingface.co/litert-community)
-*   [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
-*   [Google AI Edge Documentation](https://ai.google.dev/edge)
+Apache 2.0, same as upstream. See `LICENSE` on the `byok-remote-models` branch.

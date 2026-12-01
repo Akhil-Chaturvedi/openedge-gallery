@@ -67,6 +67,17 @@ android {
     buildConfig = true
   }
   packaging { jniLibs { pickFirsts.add("**/liblitertlm_jni.so") } }
+        // OpenEdge Gallery fork: CI builds a single arm64-v8a APK. This matches
+        // upstream, whose native libraries (LiteRT-LM, ML Kit tasks) ship 64-bit
+        // ARM only and whose official releases are per-SoC arm64 builds.
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a")
+                isUniversalApk = false
+            }
+        }
 }
 
 kotlin {
