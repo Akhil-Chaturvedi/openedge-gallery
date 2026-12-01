@@ -1,0 +1,84 @@
+name: bootstrap-fork-branch
+
+# Reconstructs the `byok-remote-models` branch on GitHub's infrastructure:
+# clones upstream google-ai-edge/gallery at the fork's base commit, applies the
+# patch series in `patches/` with `git am` (preserving per-patch commit history),
+# then pushes the branch together with docs and CI workflows.
+# Safe to re-run: it force-pushes a freshly rebuilt branch.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: https://github.com/google-ai-edge/gallery.git
+  BASE_COMMIT: e4624eb
+  FORK_BRANCH: byok-remote-models
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repo (patches + workflows + docs)
+        uses: actions/checkout@v4
+
+      - name: Configure git
+        run: |
+          git config --global user.name "OpenEdge Gallery fork"
+          git config --global user.email "noreply@github.com"
+
+      - name: Clone upstream and check out base commit
+        run: |
+          git clone "$UPSTREAM_REPO" upstream
+          cd upstream
+          git checkout "$BASE_COMMIT"
+          git checkout -b "$FORK_BRANCH"
+
+      - name: Apply patch series
+        working-directory: upstream
+        run: |
+          git am --3way ../patches/*.patch
+          git log --oneline -n 15
+
+      - name: Enable per-ABI APK split for CI packaging
+        working-directory: upstream
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+          p = pathlib.Path("Android/src/app/build.gradle.kts")
+          s = p.read_text()
+          anchor = 'packaging { jniLibs { pickFirsts.add("**/liblitertlm_jni.so") } }'
+          assert anchor in s, "anchor not found in build.gradle.kts"
+          block = (
+              anchor
+              + "\n"
+              + "        // OpenEdge Gallery fork: CI builds one APK per ABI (arm64-v8a, armeabi-v7a)\n"
+              + "        splits {\n"
+              + "            abi {\n"
+              + "                enable = true\n"
+              + "                reset()\n"
+              + "                include(\"arm64-v8a\", \"armeabi-v7a\")\n"
+              + "                isUniversalApk = false\n"
+              + "            }\n"
+              + "        }"
+          )
+          p.write_text(s.replace(anchor, block, 1))
+          print("ABI split block inserted")
+          EOF
+
+      - name: Add docs and CI workflows to the fork branch
+        run: |
+          cp README.md BYOK.md upstream/
+          mkdir -p upstream/.github/workflows
+          cp .github/workflows/android-debug-build.yml .github/workflows/build-release.yml .github/workflows/sync-upstream.yml upstream/.github/workflows/
+          cd upstream
+          git add README.md BYOK.md .github/workflows
+          git commit -m "docs+ci: fork README, BYOK guide, GitHub Actions build/release/upstream-sync"
+
+      - name: Push fork branch
+        working-directory: upstream
+        run: |
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin "$FORK_BRANCH"

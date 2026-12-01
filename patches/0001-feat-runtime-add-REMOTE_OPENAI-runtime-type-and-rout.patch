@@ -1,0 +1,107 @@
+From 461df27a7c3a55459814e4f7530456c312ad31f4 Mon Sep 17 00:00:00 2001
+From: OpenEdge Gallery <openedge@localhost>
+Date: Mon, 30 Nov 2026 13:46:20 +0000
+Subject: [PATCH 01/10] feat(runtime): add REMOTE_OPENAI runtime type and
+ routing seam
+
+OpenEdge Gallery fork: introduce a third LLM runtime next to LiteRT-LM and
+AICore. RuntimeType.REMOTE_OPENAI declares no downloads/deletes (mirroring
+AICore's system-managed semantics), BackendSpec/Model expose isRemoteOpenAi,
+and ModelHelperExt routes remote models to the new OpenAiCompatModelHelper.
+---
+ .../com/google/ai/edge/gallery/data/BackendSpec.kt    |  6 ++++++
+ .../java/com/google/ai/edge/gallery/data/Model.kt     |  7 ++++++-
+ .../com/google/ai/edge/gallery/data/ModelEnums.kt     | 11 +++++++++++
+ .../google/ai/edge/gallery/runtime/ModelHelperExt.kt  |  5 +++++
+ 4 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/BackendSpec.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/BackendSpec.kt
+index b9f5118..c446f34 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/BackendSpec.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/BackendSpec.kt
+@@ -45,6 +45,12 @@ data class BackendSpec(
+   val isLiteRtLm: Boolean
+     get() = runtimeType == RuntimeType.LITERT_LM
+ 
++  /**
++   * OpenEdge Gallery fork: indicates whether the runtime type is a remote OpenAI-compatible
++   * server. */
++  val isRemoteOpenAi: Boolean
++    get() = runtimeType == RuntimeType.REMOTE_OPENAI
++
+   /** Whether models using this backend are downloaded via [DownloadRepository]. */
+   val downloadsViaRepository: Boolean
+     get() = runtimeType.downloadsViaRepository
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Model.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Model.kt
+index 6360816..622f824 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Model.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Model.kt
+@@ -213,6 +213,10 @@ data class Model(
+   val isLiteRtLm: Boolean
+     get() = backendSpec.isLiteRtLm
+ 
++  /** OpenEdge Gallery fork: indicates whether the runtime type is a remote OpenAI-compatible server. */
++  val isRemoteOpenAi: Boolean
++    get() = backendSpec.isRemoteOpenAi
++
+   /** Whether this model is downloaded as a local file via [DownloadRepository]. */
+   val downloadsViaRepository: Boolean
+     get() = backendSpec.downloadsViaRepository
+@@ -414,7 +418,8 @@ val EMPTY_MODEL: Model =
+ val Model.supportModelBenchmark: Boolean
+   get() =
+     isLiteRtLm ||
+-      false
++      // OpenEdge Gallery fork: remote models benchmark via network TTFT/throughput runs.
++      isRemoteOpenAi
+ 
+ /** Marks the model as initialization started. */
+ fun Model.markInitializationStarted(timeSource: TimeSource = TimeSource.Monotonic) {
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/ModelEnums.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/ModelEnums.kt
+index 8c73a96..006d9c9 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/ModelEnums.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/ModelEnums.kt
+@@ -94,6 +94,17 @@ enum class RuntimeType(
+     supportsDelete = false,
+     installsLanguagePacks = true,
+   ),
++  // OpenEdge Gallery fork: models served over the network by an OpenAI-compatible server
++  // (llama.cpp server, LM Studio, Ollama, vLLM, OpenRouter, ...). Nothing to download; the
++  // connection details live in the RemoteServerRepository, not on disk.
++  @SerializedName("remote_openai")
++  REMOTE_OPENAI(
++    downloadsViaRepository = false,
++    autoDownloadsOnStartup = false,
++    supportsTopLevelDownload = false,
++    supportsDelete = false,
++    installsLanguagePacks = false,
++  ),
+ }
+ 
+ enum class AICoreModelReleaseStage {
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/runtime/ModelHelperExt.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/runtime/ModelHelperExt.kt
+index 9fd8def..df41627 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/runtime/ModelHelperExt.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/runtime/ModelHelperExt.kt
+@@ -17,6 +17,7 @@
+ package com.google.ai.edge.gallery.runtime
+ 
+ import com.google.ai.edge.gallery.data.Model
++import com.google.ai.edge.gallery.remote.OpenAiCompatModelHelper
+ import com.google.ai.edge.gallery.runtime.aicore.AICoreModelHelper
+ import com.google.ai.edge.gallery.ui.llmchat.LlmChatModelHelper
+ 
+@@ -27,6 +28,10 @@ val Model.runtimeHelper: LlmModelHelper
+     testingModelHelper?.let {
+       return it
+     }
++    // OpenEdge Gallery fork: route remote OpenAI-compatible models to the network runtime.
++    if (this.isRemoteOpenAi) {
++      return OpenAiCompatModelHelper
++    }
+     if (this.isAiCore) {
+       return AICoreModelHelper
+     }
+-- 
+2.47.3
+

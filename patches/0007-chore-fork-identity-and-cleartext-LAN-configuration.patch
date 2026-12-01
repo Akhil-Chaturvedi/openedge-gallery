@@ -1,0 +1,59 @@
+From 35e83d7270868665c8e6da62d6342cfb40336564 Mon Sep 17 00:00:00 2001
+From: OpenEdge Gallery <openedge@localhost>
+Date: Mon, 30 Nov 2026 13:46:33 +0000
+Subject: [PATCH 07/10] chore: fork identity and cleartext LAN configuration
+
+Launcher name becomes 'OpenEdge Gallery' (applicationId unchanged so upstream
+merges stay trivial). network_security_config permits cleartext HTTP, which is
+required to reach http://192.168.x.x endpoints since Android blocks cleartext
+by default and the config format cannot whitelist arbitrary LAN IPs.
+---
+ Android/src/app/src/main/AndroidManifest.xml  |  3 ++-
+ .../main/res/xml/network_security_config.xml  | 21 +++++++++++++++++++
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+ create mode 100644 Android/src/app/src/main/res/xml/network_security_config.xml
+
+diff --git a/Android/src/app/src/main/AndroidManifest.xml b/Android/src/app/src/main/AndroidManifest.xml
+index cb2b748..1fb046f 100644
+--- a/Android/src/app/src/main/AndroidManifest.xml
++++ b/Android/src/app/src/main/AndroidManifest.xml
+@@ -58,7 +58,8 @@
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:fullBackupContent="@xml/backup_rules"
+         android:icon="${appIcon}"
+-        android:label="Edge Gallery"
++        android:label="OpenEdge Gallery"
++        android:networkSecurityConfig="@xml/network_security_config"
+         android:roundIcon="${appIcon}"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.Gallery"
+diff --git a/Android/src/app/src/main/res/xml/network_security_config.xml b/Android/src/app/src/main/res/xml/network_security_config.xml
+new file mode 100644
+index 0000000..50d8942
+--- /dev/null
++++ b/Android/src/app/src/main/res/xml/network_security_config.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++ OpenEdge Gallery fork.
++
++ Allows plain-HTTP connections so the app can talk to OpenAI-compatible servers
++ (llama.cpp server, LM Studio, Ollama, vLLM, ...) running on a PC in the same
++ local network, e.g. http://192.168.1.20:8080/v1.
++
++ Android blocks cleartext traffic by default on modern targetSdkVersions, and
++ network security config domain entries cannot cover arbitrary LAN IP
++ addresses, so cleartext is permitted globally here. Prefer a Tailscale/WireGuard
++ HTTPS endpoint when accessing servers outside your home network; API keys sent
++ over plain HTTP inside your own LAN are only visible to devices on that network.
++-->
++<network-security-config>
++    <base-config cleartextTrafficPermitted="true">
++        <trust-anchors>
++            <certificates src="system" />
++        </trust-anchors>
++    </base-config>
++</network-security-config>
+-- 
+2.47.3
+

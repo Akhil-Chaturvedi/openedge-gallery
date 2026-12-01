@@ -1,0 +1,53 @@
+name: sync-upstream
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly, Monday 03:30 UTC. Remove or edit this line to change frequency.
+    - cron: '30 3 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  merge-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork branch
+        uses: actions/checkout@v4
+        with:
+          ref: byok-remote-models
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote and fetch
+        run: |
+          git remote add upstream https://github.com/google-ai-edge/gallery.git
+          git fetch upstream main
+
+      - name: Merge upstream/main into byok-remote-models
+        id: merge
+        run: |
+          if git merge --no-edit upstream/main; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=conflict" >> "$GITHUB_OUTPUT"
+            echo "### Conflicted files" >> "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U | tee conflicted.txt >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort
+          fi
+
+      - name: Push clean merge
+        if: steps.merge.outputs.result == 'clean'
+        run: git push origin byok-remote-models
+
+      - name: Fail on conflict (with file list in the summary)
+        if: steps.merge.outputs.result == 'conflict'
+        run: |
+          echo "Merge from upstream/main had conflicts. The merge was aborted; nothing was pushed." >> "$GITHUB_STEP_SUMMARY"
+          echo "Resolve manually (see BYOK.md / README 'Pulling upstream updates') or re-run after fixing." >> "$GITHUB_STEP_SUMMARY"
+          exit 1

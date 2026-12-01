@@ -1,0 +1,505 @@
+From 29fd71d63023a041718bc6e5afc3adb513714870 Mon Sep 17 00:00:00 2001
+From: OpenEdge Gallery <openedge@localhost>
+Date: Mon, 30 Nov 2026 13:46:20 +0000
+Subject: [PATCH 02/10] feat(remote): server settings store, health probing and
+ model discovery
+
+RemoteServerProfile/RemoteServerState persisted via a fork-owned DataStore
+(single profile now, multi-profile-ready schema), /v1/models discovery that
+understands OpenAI/Ollama/bare-array responses, and a 15s reachability probe
+exposed as a StateFlow for the health dot.
+---
+ .../edge/gallery/remote/RemoteServerModule.kt |  71 +++++
+ .../gallery/remote/RemoteServerRepository.kt  | 274 ++++++++++++++++++
+ .../gallery/remote/RemoteServerSettings.kt    | 120 ++++++++
+ 3 files changed, 465 insertions(+)
+ create mode 100644 Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerModule.kt
+ create mode 100644 Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt
+ create mode 100644 Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettings.kt
+
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerModule.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerModule.kt
+new file mode 100644
+index 0000000..9af0bb6
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerModule.kt
+@@ -0,0 +1,71 @@
++/*
++ * Copyright 2026 OpenEdge Gallery fork
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.google.ai.edge.gallery.remote
++
++import android.content.Context
++import androidx.datastore.core.DataStore
++import androidx.datastore.core.DataStoreFactory
++import androidx.datastore.core.Serializer
++import android.util.Log
++import dagger.Module
++import dagger.Provides
++import dagger.hilt.InstallIn
++import dagger.hilt.android.qualifiers.ApplicationContext
++import dagger.hilt.components.SingletonComponent
++import java.io.File
++import java.io.InputStream
++import java.io.OutputStream
++import javax.inject.Singleton
++import kotlinx.serialization.json.Json
++
++private const val TAG = "RemoteServerModule"
++private const val STORE_FILE_NAME = "remote_server_state.json"
++
++/** Single-line JSON serializer for the multi-ready [RemoteServerState] DataStore. */
++private class RemoteServerStateSerializer : Serializer<RemoteServerState> {
++  private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
++
++  override val defaultValue: RemoteServerState = RemoteServerState()
++
++  override suspend fun readFrom(input: InputStream): RemoteServerState =
++    try {
++      json.decodeFromString(RemoteServerState.serializer(), input.readBytes().decodeToString())
++    } catch (e: Exception) {
++      Log.w(TAG, "Failed to read remote server state, using default", e)
++      defaultValue
++    }
++
++  override suspend fun writeTo(t: RemoteServerState, output: OutputStream) {
++    output.write(json.encodeToString(RemoteServerState.serializer(), t).encodeToByteArray())
++  }
++}
++
++/** Hilt wiring for the BYOK remote-server stack. Entirely additive to upstream. */
++@Module
++@InstallIn(SingletonComponent::class)
++object RemoteServerModule {
++
++  @Provides
++  @Singleton
++  fun provideRemoteServerDataStore(
++    @ApplicationContext context: Context,
++  ): DataStore<RemoteServerState> =
++    DataStoreFactory.create(
++      serializer = RemoteServerStateSerializer(),
++      produceFile = { File(context.filesDir, STORE_FILE_NAME) },
++    )
++}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt
+new file mode 100644
+index 0000000..e665f06
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerRepository.kt
+@@ -0,0 +1,274 @@
++/*
++ * Copyright 2026 OpenEdge Gallery fork
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.google.ai.edge.gallery.remote
++
++import android.content.Context
++import android.util.Log
++import androidx.datastore.core.DataStore
++import com.google.ai.edge.gallery.di.IoDispatcher
++import com.google.gson.JsonParser
++import dagger.hilt.android.qualifiers.ApplicationContext
++import java.io.IOException
++import java.net.HttpURLConnection
++import java.net.URL
++import javax.inject.Inject
++import javax.inject.Singleton
++import kotlinx.coroutines.CoroutineDispatcher
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++private const val TAG = "RemoteServerRepo"
++private const val CONNECT_TIMEOUT_MS = 4_000
++private const val READ_TIMEOUT_MS = 8_000
++private const val PROBE_INTERVAL_MS = 15_000L
++
++/** Reachability of the configured server, surfaced as a health dot in the UI. */
++data class RemoteServerHealth(
++  val state: State = State.UNCONFIGURED,
++  val latencyMs: Long? = null,
++  val message: String? = null,
++  val checkedAtMs: Long = 0L,
++) {
++  enum class State { UNCONFIGURED, CHECKING, UP, DOWN }
++}
++
++/**
++ * Persists the BYOK server profile, probes reachability for the health dot, and discovers the
++ * models the server exposes via `GET /v1/models` (spoken by llama.cpp server, LM Studio, Ollama,
++ * vLLM, OpenAI, OpenRouter, ...).
++ */
++@Singleton
++class RemoteServerRepository
++@Inject
++constructor(
++  @ApplicationContext private val appContext: Context,
++  private val remoteServerDataStore: DataStore<RemoteServerState>,
++  @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
++) {
++
++  private val _settings = MutableStateFlow(RemoteServerState())
++  val settings: StateFlow<RemoteServerState> = _settings.asStateFlow()
++
++  private val _health = MutableStateFlow(RemoteServerHealth())
++  val health: StateFlow<RemoteServerHealth> = _health.asStateFlow()
++
++  private val _detectedModels = MutableStateFlow<List<String>>(emptyList())
++  val detectedModels: StateFlow<List<String>> = _detectedModels.asStateFlow()
++
++  private val probeScope = CoroutineScope(SupervisorJob() + ioDispatcher)
++
++  init {
++    // Hydrate from disk, then start the health probe loop.
++    probeScope.launch {
++      _settings.value = remoteServerDataStore.data.first()
++      _detectedModels.value = _settings.value.activeProfile.modelIds
++      startProbeLoop()
++    }
++  }
++
++  /** The active profile (v1: a single "default" profile; the schema is multi-profile ready). */
++  fun activeProfile(): RemoteServerProfile = _settings.value.activeProfile
++
++  /**
++   * Saves the server connection settings, re-probes immediately, and refreshes the detected
++   * model list. Invoked by the settings dialog after the user edits and saves.
++   */
++  suspend fun saveSettings(update: (RemoteServerProfile) -> RemoteServerProfile) {
++    withContext(ioDispatcher) {
++      val newState =
++        remoteServerDataStore.updateData { state ->
++          state.copy(profiles = state.profiles.map { profile -> update(profile) })
++        }
++      _settings.value = newState
++      val profile = newState.activeProfile
++      _detectedModels.value = profile.modelIds
++      refreshHealthAndModels(profile, notifyOnModelChange = true)
++    }
++  }
++
++  /** Immediate reachability check + model discovery; returns the detected model ids. */
++  suspend fun probeNow(): List<String> =
++    withContext(ioDispatcher) {
++      val profile = _settings.value.activeProfile
++      refreshHealthAndModels(profile, notifyOnModelChange = true)
++      _detectedModels.value
++    }
++
++  private fun startProbeLoop() {
++    probeScope.launch {
++      while (isActive) {
++        delay(PROBE_INTERVAL_MS)
++        val profile = _settings.value.activeProfile
++        if (!profile.isConfigured || !profile.autoConnect) {
++          if (!profile.isConfigured) {
++            _health.value =
++              RemoteServerHealth(state = RemoteServerHealth.State.UNCONFIGURED, checkedAtMs = now())
++          }
++          continue
++        }
++        try {
++          refreshHealthAndModels(profile, notifyOnModelChange = true)
++        } catch (e: Exception) {
++          Log.w(TAG, "Probe failed: ${e.message}")
++        }
++      }
++    }
++  }
++
++  private suspend fun refreshHealthAndModels(
++    profile: RemoteServerProfile,
++    notifyOnModelChange: Boolean,
++  ) {
++    if (!profile.isConfigured) {
++      _health.value =
++        RemoteServerHealth(state = RemoteServerHealth.State.UNCONFIGURED, checkedAtMs = now())
++      return
++    }
++    _health.update { it.copy(state = RemoteServerHealth.State.CHECKING) }
++    try {
++      val (latencyMs, modelIds) = fetchModelsWithLatency(baseUrl = profile.baseUrl, apiKey = profile.apiKey)
++      _health.value =
++        RemoteServerHealth(
++          state = RemoteServerHealth.State.UP,
++          latencyMs = latencyMs,
++          message = null,
++          checkedAtMs = now(),
++        )
++      val changed = modelIds != profile.modelIds
++      _detectedModels.value = modelIds
++      if (changed && notifyOnModelChange) {
++        // Persist the discovered list; keep the active model if it is still present.
++        remoteServerDataStore.updateData { state ->
++          state.copy(
++            profiles =
++              state.profiles.map { current ->
++                if (current.id == profile.id) {
++                  current.copy(
++                    modelIds = modelIds,
++                    activeModelId =
++                      if (modelIds.contains(current.activeModelId)) current.activeModelId
++                      else modelIds.firstOrNull() ?: "",
++                  )
++                } else {
++                  current
++                }
++              ),
++          )
++        }
++        _settings.value = remoteServerDataStore.data.first()
++      }
++    } catch (e: Exception) {
++      Log.d(TAG, "Server unreachable: ${e.message}")
++      _health.value =
++        RemoteServerHealth(
++          state = RemoteServerHealth.State.DOWN,
++          latencyMs = null,
++          message = e.message ?: "unreachable",
++          checkedAtMs = now(),
++        )
++    }
++  }
++
++  /** GET /models → parsed model ids. Public for the settings dialog's "Detect models" button. */
++  suspend fun fetchModels(baseUrl: String, apiKey: String): List<String> =
++    withContext(ioDispatcher) { fetchModelsWithLatency(baseUrl, apiKey).second }
++
++  private fun fetchModelsWithLatency(
++    baseUrl: String,
++    apiKey: String,
++  ): Pair<Long, List<String>> {
++    val url = URL("${normalizeBaseUrl(baseUrl)}/models")
++    val startedAt = System.currentTimeMillis()
++    var connection: HttpURLConnection? = null
++    try {
++      connection = (url.openConnection() as HttpURLConnection).apply {
++        connectTimeout = CONNECT_TIMEOUT_MS
++        readTimeout = READ_TIMEOUT_MS
++        requestMethod = "GET"
++        if (apiKey.isNotBlank()) {
++          setRequestProperty("Authorization", "Bearer $apiKey")
++        }
++        setRequestProperty("Accept", "application/json")
++      }
++      val code = connection.responseCode
++      if (code !in 200..299) {
++        throw IOException("HTTP $code")
++      }
++      val body = connection.inputStream.use { it.readBytes().decodeToString() }
++      val latencyMs = System.currentTimeMillis() - startedAt
++      return Pair(latencyMs, parseModelsResponse(body))
++    } finally {
++      connection?.disconnect()
++    }
++  }
++
++  /**
++   * Parses an OpenAI-style `{"data":[{"id":"..."}]}` response. Tolerates servers that return a
++   * bare array or Ollama's native `{"models":[...]}` shape.
++   */
++  internal fun parseModelsResponse(body: String): List<String> {
++    return try {
++      val root = JsonParser.parseString(body)
++      val ids = mutableListOf<String>()
++      when {
++        root.isJsonObject && root.asJsonObject.has("data") ->
++          root.asJsonObject
++            .getAsJsonArray("data")
++            .forEach { element ->
++              val id = element.asJsonObject?.get("id")?.asString
++              if (!id.isNullOrBlank()) {
++                ids.add(id)
++              }
++            }
++        root.isJsonObject && root.asJsonObject.has("models") ->
++          root.asJsonObject
++            .getAsJsonArray("models")
++            .forEach { element ->
++              val obj = element.asJsonObject
++              val id =
++                obj?.get("id")?.asString ?: obj?.get("name")?.asString ?: obj?.get("model")?.asString
++              if (!id.isNullOrBlank()) {
++                ids.add(id)
++              }
++            }
++        root.isJsonArray ->
++          root.asJsonArray.forEach { element ->
++            val id =
++              element.asJsonObject?.get("id")?.asString ?: element.asJsonObject?.get("name")?.asString
++            if (!id.isNullOrBlank()) {
++              ids.add(id)
++            }
++          }
++      }
++      ids.distinct()
++    } catch (e: Exception) {
++      Log.w(TAG, "Failed to parse /models response", e)
++      emptyList()
++    }
++  }
++
++  private fun now(): Long = System.currentTimeMillis()
++}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettings.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettings.kt
+new file mode 100644
+index 0000000..64e2265
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/remote/RemoteServerSettings.kt
+@@ -0,0 +1,120 @@
++/*
++ * Copyright 2026 OpenEdge Gallery fork
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.google.ai.edge.gallery.remote
++
++import com.google.ai.edge.gallery.data.ConfigKey
++import com.google.ai.edge.gallery.data.Model
++import com.google.ai.edge.gallery.data.RuntimeType
++import kotlinx.serialization.Serializable
++
++/**
++ * OpenEdge Gallery fork: BYOK (bring-your-own-key) support for models hosted by an
++ * OpenAI-compatible server (llama.cpp server, LM Studio, Ollama, vLLM, OpenRouter, ...) running
++ * on a PC in the same local network as the phone.
++ *
++ * This file is self-contained on purpose: connection details are stamped onto each remote
++ * [Model]'s config values so the runtime helper needs no dependency injection, keeping the diff
++ * against upstream minimal and future upstream merges trivial.
++ */
++
++/** One saved server connection. Multi-profile ready: v1 always uses a single "default" profile. */
++@Serializable
++data class RemoteServerProfile(
++  val id: String = DEFAULT_PROFILE_ID,
++  val name: String = "My PC",
++  /** e.g. "http://192.168.1.20:8080/v1". Normalized by [normalizeBaseUrl]. */
++  val baseUrl: String = "",
++  /** Sent as `Authorization: Bearer <key>` when non-empty. */
++  val apiKey: String = "",
++  /** Model ids discovered from `GET /v1/models`, most recent probe first. */
++  val modelIds: List<String> = emptyList(),
++  /** The model id remote chat requests are sent with. */
++  val activeModelId: String = "",
++  /** Experimental: expose skills + MCP tools via OpenAI function calling. */
++  val toolsEnabled: Boolean = false,
++  /** Probe the server periodically and auto-refresh the detected model list. */
++  val autoConnect: Boolean = true,
++) {
++  val isConfigured: Boolean
++    get() = baseUrl.isNotBlank()
++}
++
++/** Root state persisted to disk. The list shape keeps a future multi-server UI migration-free. */
++@Serializable
++data class RemoteServerState(
++  val profiles: List<RemoteServerProfile> = listOf(RemoteServerProfile()),
++  val activeProfileId: String = DEFAULT_PROFILE_ID,
++) {
++  val activeProfile: RemoteServerProfile
++    get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
++      ?: RemoteServerProfile()
++}
++
++const val DEFAULT_PROFILE_ID = "default"
++
++/**
++ * Normalizes user-entered base URLs:
++ *  - trims whitespace and trailing slashes
++ *  - adds an http:// scheme when missing
++ *  - drops a trailing "/chat/completions" or "/completions" segment
++ *  - appends the "v1" path segment when absent (llama.cpp server, LM Studio, Ollama and vLLM all
++ *    expose the OpenAI protocol under /v1)
++ */
++fun normalizeBaseUrl(input: String): String {
++  var url = input.trim()
++  if (url.isEmpty()) {
++    return ""
++  }
++  if (!url.startsWith("http://") && !url.startsWith("https://")) {
++    url = "http://$url"
++  }
++  url = url.trimEnd('/')
++  for (suffix in listOf("/chat/completions", "/completions")) {
++    if (url.endsWith(suffix)) {
++      url = url.removeSuffix(suffix)
++    }
++  }
++  url = url.trimEnd('/')
++  if (!url.endsWith("/v1")) {
++    url = "$url/v1"
++  }
++  return url
++}
++
++/** Config keys stamped onto remote [Model] instances so the runtime can read them without DI. */
++object RemoteConfigKeys {
++  val BASE_URL = ConfigKey("remote_base_url", "Base URL", 0)
++  val API_KEY = ConfigKey("remote_api_key", "API key", 0)
++  val MODEL_ID = ConfigKey("remote_model_id", "Model ID", 0)
++  val TOOLS_ENABLED = ConfigKey("remote_tools_enabled", "Agent tools (experimental)", 0)
++}
++
++fun Model.remoteBaseUrl(): String = configValues[RemoteConfigKeys.BASE_URL.label] as? String ?: ""
++
++fun Model.remoteApiKey(): String = configValues[RemoteConfigKeys.API_KEY.label] as? String ?: ""
++
++fun Model.remoteModelId(): String = configValues[RemoteConfigKeys.MODEL_ID.label] as? String ?: ""
++
++fun Model.remoteToolsEnabled(): Boolean =
++  configValues[RemoteConfigKeys.TOOLS_ENABLED.label] as? Boolean ?: false
++
++/** Cheap heuristic token estimate (~3.5 chars/token) for context accounting on remote models. */
++fun estimateRemoteTokens(text: String): Int = Math.ceil(text.length / 3.5).toInt()
++
++/** Marker used by the model factory; safe to import without pulling in runtime code. */
++val RuntimeType.isRemoteOpenAiRuntime: Boolean
++  get() = this == RuntimeType.REMOTE_OPENAI
+-- 
+2.47.3
+
