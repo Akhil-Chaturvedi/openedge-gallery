@@ -41,6 +41,16 @@ jobs:
             git merge --abort
           fi
 
+      - name: Remove workflow files from the merge result
+        if: steps.merge.outputs.result == 'clean'
+        run: |
+          # GITHUB_TOKEN cannot push changes under .github/workflows; the fork
+          # branch intentionally carries none. Upstream adds may re-introduce them.
+          if [ -d .github/workflows ]; then
+            git rm -r --quiet .github/workflows
+            git commit --amend --no-edit
+          fi
+
       - name: Push clean merge
         if: steps.merge.outputs.result == 'clean'
         run: git push origin byok-remote-models

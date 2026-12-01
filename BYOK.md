@@ -69,12 +69,14 @@ and in code comments as the internal shorthand; users never see it.
 
 ## Get the APK
 
-GitHub Actions builds the app on every push — no local build needed. On the repo's
-**Actions** tab, open the latest `build-debug-apks` run and download from **Artifacts**:
+GitHub Actions builds the app — no local build needed. After running the
+`bootstrap-fork-branch` workflow (or anytime via Actions tab → `build-debug-apks` →
+Run workflow), download from the run's **Artifacts**:
 `openedge-gallery-arm64-v8a-debug` (64-bit, any phone from roughly 2019 onward) or
-`openedge-gallery-armeabi-v7a-debug` (32-bit, older devices). Pushing a `v*` tag
-additionally attaches both APKs to a GitHub Release. APKs are debug-signed; the
-sideload install warning Android shows is expected for self-built apps.
+`openedge-gallery-armeabi-v7a-debug` (32-bit, older devices). Running
+`build-release-apks` with a version input additionally creates a GitHub Release with
+both APKs attached. APKs are debug-signed; the sideload install warning Android shows
+is expected for self-built apps.
 
 ## Build locally
 

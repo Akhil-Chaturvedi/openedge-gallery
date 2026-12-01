@@ -69,15 +69,18 @@ support OpenAI tool calling (llama.cpp needs `--jinja`).
 
 ## Getting an APK
 
-No local build is needed. GitHub Actions builds the app:
+No local build is needed. GitHub Actions builds the app on GitHub's machines.
 
-1. Go to the **Actions** tab and open the latest `build-debug-apks` run.
-2. Download from **Artifacts**:
-   - `openedge-gallery-arm64-v8a-debug` — 64-bit, use this on any phone from roughly 2019 onward
-   - `openedge-gallery-armeabi-v7a-debug` — 32-bit, for older devices
+- **After bootstrap** (or whenever you re-run `bootstrap-fork-branch`), the run itself
+  uploads both APKs under **Artifacts**.
+- **Any other time**: Actions tab → `build-debug-apks` → **Run workflow** → download from
+  **Artifacts**:
+  - `openedge-gallery-arm64-v8a-debug` — 64-bit, use this on any phone from roughly 2019 onward
+  - `openedge-gallery-armeabi-v7a-debug` — 32-bit, for older devices
 
-Releases: pushing a tag `v*` (e.g. `v1.0.24-fork.1`) triggers `build-release-apks`,
-which attaches both APKs to a GitHub Release.
+Releases: Actions tab → `build-release-apks` → **Run workflow** with a version input
+(e.g. `v1.0.24-fork.1`). It builds both APKs, creates the tag, and attaches them to a
+GitHub Release.
 
 ## Building locally (optional)
 
@@ -109,9 +112,16 @@ Conflicts, when they occur, are confined to the files listed in the table above 
 The default branch of this repo is intentionally small: it contains only `patches/`
 (the fork as a `git am`-able patch series), `.github/workflows/`, and the docs. The full
 source lives on the `byok-remote-models` branch, reconstructed by the
-`bootstrap-fork-branch` workflow from upstream `e4624eb` + `patches/*.patch`. To
-rebuild that branch, run the workflow; it is safe to re-run (it force-pushes a fresh
-reconstruction).
+`bootstrap-fork-branch` workflow from upstream `e4624eb` + `patches/*.patch`; that
+workflow also builds both ABI APKs. To rebuild the branch, re-run the workflow — it is
+safe to re-run (it force-pushes a fresh reconstruction).
+
+The fork branch carries **no** `.github/workflows` files by design: GitHub's default
+`GITHUB_TOKEN` is not permitted to create or update workflow files, so a push containing
+them would be rejected. All CI therefore lives on this default branch and runs on
+dispatch (`build-debug-apks`, `build-release-apks`, `sync-upstream`) or pull request
+(`build-debug-apks`). If a `sync-upstream` merge brings upstream workflow files back,
+the workflow removes them before pushing.
 
 ## License
 

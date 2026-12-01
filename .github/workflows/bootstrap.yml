@@ -3,8 +3,13 @@ name: bootstrap-fork-branch
 # Reconstructs the `byok-remote-models` branch on GitHub's infrastructure:
 # clones upstream google-ai-edge/gallery at the fork's base commit, applies the
 # patch series in `patches/` with `git am` (preserving per-patch commit history),
-# then pushes the branch together with docs and CI workflows.
-# Safe to re-run: it force-pushes a freshly rebuilt branch.
+# pushes the branch, then builds both ABI APKs as artifacts.
+#
+# Note: the fork branch intentionally carries no .github/workflows files.
+# GITHUB_TOKEN is not allowed to create or update workflow files, so pushing
+# them would be rejected. All CI lives on the default branch (main) and runs
+# via workflow_dispatch / pull_request. Safe to re-run: the push force-updates
+# a freshly reconstructed branch.
 
 on:
   workflow_dispatch:
@@ -68,16 +73,42 @@ jobs:
           print("ABI split block inserted")
           EOF
 
-      - name: Add docs and CI workflows to the fork branch
+      - name: Strip workflow files and add docs to the fork branch
         run: |
+          # GITHUB_TOKEN cannot push changes under .github/workflows
+          git -C upstream rm -r --quiet .github/workflows 2>/dev/null || rm -rf upstream/.github
           cp README.md BYOK.md upstream/
-          mkdir -p upstream/.github/workflows
-          cp .github/workflows/android-debug-build.yml .github/workflows/build-release.yml .github/workflows/sync-upstream.yml upstream/.github/workflows/
           cd upstream
-          git add README.md BYOK.md .github/workflows
-          git commit -m "docs+ci: fork README, BYOK guide, GitHub Actions build/release/upstream-sync"
+          git add -A
+          git commit -m "docs: fork README and BYOK guide (CI workflows live on the default branch)"
 
       - name: Push fork branch
         working-directory: upstream
-        run: |
-          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$FORK_BRANCH"
+        run: git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$FORK_BRANCH"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle (with dependency caching)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build split-ABI debug APKs (arm64-v8a + armeabi-v7a)
+        working-directory: upstream/Android/src
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openedge-gallery-arm64-v8a-debug
+          path: upstream/Android/src/app/build/outputs/apk/debug/*arm64-v8a*.apk
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openedge-gallery-armeabi-v7a-debug
+          path: upstream/Android/src/app/build/outputs/apk/debug/*armeabi-v7a*.apk
+          if-no-files-found: error

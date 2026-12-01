@@ -1,9 +1,15 @@
 name: build-release-apks
 
+# Builds the fork branch and attaches both ABI APKs to a GitHub Release.
+# The release tag is created on the head of byok-remote-models.
+
 on:
-  push:
-    tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (used as tag, e.g. v1.0.24-fork.1)'
+        required: true
+        default: 'v1.0.24-fork.1'
 
 permissions:
   contents: write
@@ -12,8 +18,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout byok-remote-models
         uses: actions/checkout@v4
+        with:
+          ref: byok-remote-models
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -28,16 +36,20 @@ jobs:
         working-directory: Android/src
         run: ./gradlew assembleDebug --stacktrace
 
-      - name: Rename APKs with run metadata
+      - name: Rename APKs with release version
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           cd Android/src/app/build/outputs/apk/debug
-          for f in *arm64-v8a*.apk; do mv "$f" "openedge-gallery-${GITHUB_REF_NAME}-arm64-v8a-debug.apk"; done
-          for f in *armeabi-v7a*.apk; do mv "$f" "openedge-gallery-${GITHUB_REF_NAME}-armeabi-v7a-debug.apk"; done
+          for f in *arm64-v8a*.apk; do mv "$f" "openedge-gallery-${VERSION}-arm64-v8a-debug.apk"; done
+          for f in *armeabi-v7a*.apk; do mv "$f" "openedge-gallery-${VERSION}-armeabi-v7a-debug.apk"; done
           ls -la
 
       - name: Create GitHub Release and attach APKs
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.version }}
+          target_commitish: byok-remote-models
           files: |
             Android/src/app/build/outputs/apk/debug/openedge-gallery-*-arm64-v8a-debug.apk
             Android/src/app/build/outputs/apk/debug/openedge-gallery-*-armeabi-v7a-debug.apk
@@ -45,6 +57,6 @@ jobs:
             Debug-signed build (installable via sideload). Two variants:
             - arm64-v8a: 64-bit, use this on any phone from roughly 2019 onward
             - armeabi-v7a: 32-bit, for older devices
-            
+
             These are debug-signed APKs. They are not Play-Protect verified; Android will show
             an install warning, which is expected for a self-built app.
