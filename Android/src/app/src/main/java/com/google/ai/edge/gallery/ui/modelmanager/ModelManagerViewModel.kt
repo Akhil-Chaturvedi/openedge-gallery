@@ -32,6 +32,7 @@ import com.google.ai.edge.gallery.common.ProjectConfig
 import com.google.ai.edge.gallery.common.SystemPromptHelper
 import com.google.ai.edge.gallery.common.getJsonResponse
 import com.google.ai.edge.gallery.common.getModelStorageDir
+import com.google.ai.edge.gallery.common.resolveEffectiveSoc
 import com.google.ai.edge.gallery.customtasks.common.CustomTask
 import com.google.ai.edge.gallery.data.Accelerator
 import com.google.ai.edge.gallery.data.BackendSpec
@@ -65,6 +66,7 @@ import com.google.ai.edge.gallery.data.NetworkStateProvider
 import com.google.ai.edge.gallery.data.NumberSliderConfig
 import com.google.ai.edge.gallery.data.OssModelImportLogger
 import com.google.ai.edge.gallery.data.PendingDownload
+import com.google.ai.edge.gallery.data.PreparedModelImport
 import com.google.ai.edge.gallery.data.RuntimeType
 import com.google.ai.edge.gallery.data.SOC
 import com.google.ai.edge.gallery.data.SystemPromptRepository
@@ -100,6 +102,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -261,59 +264,13 @@ data class ModelManagerUiState(
    * Only populated for models whose runtime installs language packs separately.
    */
   val languagePackStatus: Map<String, Map<String, ModelDownloadStatus>> = mapOf(),
-  /** Stored user-imported model definitions loaded from DataStore. */
-  val importedModels: List<ImportedModel> = listOf(),
 ) {
-  /** Existing model storage IDs and download filenames across [tasks] and [supplementaryModels]. */
-  val existingModelNames: Set<String> by
-    lazy(LazyThreadSafetyMode.PUBLICATION) { deriveExistingModelNames(tasks, supplementaryModels) }
-
-  /** Existing model display titles across [tasks] and [supplementaryModels]. */
-  val existingDisplayNames: Set<String> by
-    lazy(LazyThreadSafetyMode.PUBLICATION) {
-      deriveExistingDisplayNames(tasks, supplementaryModels)
-    }
-
   fun isDownloadOptionalComponentsEnabled(modelName: String): Boolean {
     return downloadOptionalComponents[modelName] ?: true
   }
 
   fun getExtraDataDownloadStatus(modelName: String): ModelDownloadStatus? {
     return extraDataDownloadStatus[modelName]
-  }
-}
-
-private fun deriveExistingModelNames(
-  tasks: List<Task>,
-  supplementaryModels: List<Model>,
-): Set<String> = buildSet {
-  for (task in tasks) {
-    for (model in task.models) {
-      add(model.name)
-      if (model.downloadInfo.downloadFileName.isNotEmpty()) {
-        add(model.downloadInfo.downloadFileName)
-      }
-    }
-  }
-  for (model in supplementaryModels) {
-    add(model.name)
-    if (model.downloadInfo.downloadFileName.isNotEmpty()) {
-      add(model.downloadInfo.downloadFileName)
-    }
-  }
-}
-
-private fun deriveExistingDisplayNames(
-  tasks: List<Task>,
-  supplementaryModels: List<Model>,
-): Set<String> = buildSet {
-  for (task in tasks) {
-    for (model in task.models) {
-      add(model.displayName.ifEmpty { model.name })
-    }
-  }
-  for (model in supplementaryModels) {
-    add(model.displayName.ifEmpty { model.name })
   }
 }
 
@@ -337,7 +294,12 @@ private val PREDEFINED_LLM_TASK_ORDER =
     BuiltInTaskId.LLM_TINY_GARDEN,
     BuiltInTaskId.LLM_MOBILE_ACTIONS,
     BuiltInTaskId.MP_SCRAPBOOK,
+    BuiltInTaskId.LLM_XR_LANGUAGE_TEACHER,
   )
+
+private val PREDEFINED_LLM_TASK_ORDER_TASK_SELECTOR =
+  listOf(BuiltInTaskId.LLM_CHAT) +
+    PREDEFINED_LLM_TASK_ORDER.filterNot { it == BuiltInTaskId.LLM_CHAT }
 
 /**
  * A download waiting for the user to agree to use mobile data (see
@@ -730,6 +692,27 @@ constructor(
 
   fun getTasksByIds(ids: Set<String>): List<Task> {
     return uiState.value.tasks.filter { it.id in ids }
+  }
+
+  /**
+   * Returns active tasks that include [modelName], ordered by
+   * [PREDEFINED_LLM_TASK_ORDER_TASK_SELECTOR] (with AI Chat first), followed by label order for any
+   * remaining tasks.
+   */
+  fun getTasksForModel(modelName: String): List<Task> {
+    return uiState.value.tasks
+      .filter { task -> task.models.any { it.name == modelName } }
+      .sortedWith(
+        compareBy<Task>(
+          { task ->
+            PREDEFINED_LLM_TASK_ORDER_TASK_SELECTOR.indexOf(task.id).let {
+              if (it >= 0) it else Int.MAX_VALUE
+            }
+          },
+          { it.label.lowercase(Locale.ROOT) },
+          { it.id },
+        )
+      )
   }
 
   fun getCustomTaskByTaskId(id: String): CustomTask? {
@@ -1516,7 +1499,6 @@ constructor(
     // Delete model from the list if model is imported as a local model and
     // removeImportedFromModelList is
     // true.
-    var updatedImportedModels: List<ImportedModel>? = null
     if (model.downloadInfo.imported && removeImportedFromModelList) {
       for (curTask in uiState.value.tasks) {
         val index = curTask.models.indexOf(model)
@@ -1533,7 +1515,6 @@ constructor(
         importedModels.removeAt(importedModelIndex)
       }
       dataStoreRepository.saveImportedModels(importedModels = importedModels)
-      updatedImportedModels = importedModels.toList()
     }
     _uiState.update { currentState ->
       val curModelDownloadStatus = currentState.modelDownloadStatus.toMutableMap()
@@ -1561,7 +1542,6 @@ constructor(
         downloadOptionalComponents = updatedDownloadOptionalComponents,
         extraDataDownloadStatus = curExtraDownloadStatus,
         tasks = currentState.tasks.toList(),
-        importedModels = updatedImportedModels ?: currentState.importedModels,
         modelImportingUpdateTrigger = System.currentTimeMillis(),
       )
     }
@@ -1606,26 +1586,30 @@ constructor(
       model.markInitializationStarted()
 
       val onDoneFn: (error: String) -> Unit = { error ->
-        if (model.instance != null) {
-          Log.d(TAG, "Model '${model.name}' initialized successfully")
-          val backend = getModelCurrentAccelerator(model)
-          initializedBackends.getOrPut(model.name) { ConcurrentHashMap.newKeySet() }.add(backend)
+        when {
+          model.instance != null -> {
+            Log.d(TAG, "Model '${model.name}' initialized successfully")
+            val backend = getModelCurrentAccelerator(model)
+            initializedBackends.getOrPut(model.name) { ConcurrentHashMap.newKeySet() }.add(backend)
 
-          if (model.cleanUpAfterInit) {
-            Log.d(TAG, "Model '${model.name}' needs cleaning up after init.")
-            cleanupModel(context = context, task = task, model = model)
-            model.cleanUpAfterInit = false
-            model.resetInitialization()
-          } else {
-            model.markInitialized()
+            if (model.cleanUpAfterInit) {
+              Log.d(TAG, "Model '${model.name}' needs cleaning up after init.")
+              cleanupModel(context = context, task = task, model = model)
+              model.cleanUpAfterInit = false
+              model.resetInitialization()
+            } else {
+              model.markInitialized()
+            }
+            onDone()
           }
-          onDone()
-        } else if (error.isNotEmpty()) {
-          model.markInitializationFailed(error)
-          Log.d(TAG, "Model '${model.name}' failed to initialize")
-          onError(error)
-        } else {
-          model.markInitialized(null)
+          error.isNotEmpty() -> {
+            model.markInitializationFailed(error)
+            Log.d(TAG, "Model '${model.name}' failed to initialize")
+            onError(error)
+          }
+          else -> {
+            model.markInitialized(null)
+          }
         }
       }
 
@@ -1788,6 +1772,30 @@ constructor(
       }
     }
 
+    if (curModel.downloadInfo.imported) {
+      when {
+        status.totalBytes > 0L -> {
+          recordDiscoveredImportedModelSize(
+            modelName = curModel.name,
+            discoveredBytes = status.totalBytes,
+          )
+        }
+        status.status == ModelDownloadStatusType.SUCCEEDED &&
+          hasUnknownImportedModelSize(curModel.name) -> {
+          val modelPath = curModel.getPath(context = context)
+          viewModelScope.launch {
+            val onDiskBytes = withContext(ioDispatcher) { File(modelPath).length() }
+            if (onDiskBytes > 0L) {
+              recordDiscoveredImportedModelSize(
+                modelName = curModel.name,
+                discoveredBytes = onDiskBytes,
+              )
+            }
+          }
+        }
+      }
+    }
+
     var isProgressUpdate = false
     _uiState.update { currentState ->
       isProgressUpdate =
@@ -1803,6 +1811,57 @@ constructor(
     // doesn't change the TTS settings.
     if (!isProgressUpdate) {
       refreshTtsSettingsUiState()
+    }
+  }
+
+  private fun Model.hasUnknownImportedSize(modelName: String): Boolean =
+    name == modelName && downloadInfo.imported && downloadInfo.effectiveSizeInBytes <= 0L
+
+  private fun hasUnknownImportedModelSize(modelName: String): Boolean {
+    val state = _uiState.value
+    return state.tasks.any { task -> task.models.any { it.hasUnknownImportedSize(modelName) } } ||
+      state.selectedModel.hasUnknownImportedSize(modelName)
+  }
+
+  /**
+   * Records a discovered byte size for an imported model whose initial size was unknown (`<= 0`),
+   * updating existing [Model] instances in place so object identity and initialization state are
+   * preserved, then persisting atomically to [DataStoreRepository].
+   */
+  private fun recordDiscoveredImportedModelSize(modelName: String, discoveredBytes: Long) {
+    if (discoveredBytes <= 0L) return
+    val currentState = _uiState.value
+    var updatedAnyModel = false
+    for (task in currentState.tasks) {
+      var taskChanged = false
+      for (candidate in task.models) {
+        if (
+          candidate.hasUnknownImportedSize(modelName) &&
+            candidate.downloadInfo.updateDiscoveredSize(discoveredBytes)
+        ) {
+          taskChanged = true
+          updatedAnyModel = true
+        }
+      }
+      if (taskChanged) {
+        task.updateTrigger.value = System.currentTimeMillis()
+      }
+    }
+
+    if (
+      currentState.selectedModel.hasUnknownImportedSize(modelName) &&
+        currentState.selectedModel.downloadInfo.updateDiscoveredSize(discoveredBytes)
+    ) {
+      updatedAnyModel = true
+    }
+
+    if (!updatedAnyModel) return
+    _uiState.update { it.copy(modelImportingUpdateTrigger = System.currentTimeMillis()) }
+    viewModelScope.launch(ioDispatcher) {
+      dataStoreRepository.updateImportedModelFileSize(
+        fileName = modelName,
+        fileSize = discoveredBytes,
+      )
     }
   }
 
@@ -1980,22 +2039,53 @@ constructor(
 
     // Save updated imported models list to DataStore before publishing updated UI state.
     importedModels.add(info)
-    val updatedImportedModels = importedModels.toList()
-    dataStoreRepository.saveImportedModels(importedModels = updatedImportedModels)
+    dataStoreRepository.saveImportedModels(importedModels = importedModels.toList())
 
     // Update ui state.
     _uiState.update {
       it.copy(
         tasks = it.tasks.toList(),
         modelDownloadStatus = modelDownloadStatus,
-        importedModels = updatedImportedModels,
         modelImportingUpdateTrigger = System.currentTimeMillis(),
       )
     }
 
     if (origin != null) {
       ossModelImportLogger.logImportSuccess(source = origin.source, modelId = origin.modelId)
+      if (origin.source.isDeepLink) {
+        registerDeepLinkDownloadSource(modelName = model.name, source = origin.source)
+      }
     }
+  }
+
+  /**
+   * Registers a volatile, session-only closed-enum attribution [source] for the next download of
+   * [modelName].
+   */
+  fun registerDeepLinkDownloadSource(modelName: String, source: OssModelImportLogger.Source) {
+    downloadRepository.registerDownloadSource(modelName = modelName, source = source)
+  }
+
+  /**
+   * Resolves the storage filename and initial UI display name for a model being imported from
+   * [rawUriOrUrl], preserving an existing imported model's storage filename and display name on
+   * re-import and disambiguating collisions against all loaded models.
+   */
+  fun prepareModelImport(
+    rawUriOrUrl: String,
+    rawFileName: String,
+    rawDisplayFileName: String = rawFileName,
+    defaultFallbackDisplayName: String,
+  ): PreparedModelImport {
+    val state = uiState.value
+    val existingModels = state.tasks.flatMap { it.models }.distinct() + state.supplementaryModels
+    return ModelUtils.prepareModelImport(
+      rawUriOrUrl = rawUriOrUrl,
+      rawFileName = rawFileName,
+      rawDisplayFileName = rawDisplayFileName,
+      defaultFallbackDisplayName = defaultFallbackDisplayName,
+      existingModels = existingModels,
+    )
   }
 
   /** Reads the stored Hugging Face access token on [ioDispatcher], or `null` if none is stored. */
@@ -2148,28 +2238,40 @@ constructor(
         authService.performTokenRequest(response.createTokenExchangeRequest()) {
           tokenResponse,
           tokenEx ->
-          if (tokenResponse != null) {
-            if (tokenResponse.accessToken == null) {
-              errorMessage = "Empty access token"
-            } else if (tokenResponse.refreshToken == null) {
-              errorMessage = "Empty refresh token"
-            } else if (tokenResponse.accessTokenExpirationTime == null) {
-              errorMessage = "Empty expiration time"
-            } else {
-              // Token exchange successful. Store the tokens securely
-              Log.d(TAG, "Token exchange successful. Storing tokens...")
-              saveAccessToken(
-                accessToken = tokenResponse.accessToken!!,
-                refreshToken = tokenResponse.refreshToken!!,
-                expiresAt = tokenResponse.accessTokenExpirationTime!!,
-              )
-              curAccessToken = tokenResponse.accessToken!!
-              Log.d(TAG, "Token successfully saved.")
+          when {
+            tokenResponse != null -> {
+              val accessToken = tokenResponse.accessToken
+              val refreshToken = tokenResponse.refreshToken
+              val expiresAt = tokenResponse.accessTokenExpirationTime
+              when {
+                accessToken == null -> {
+                  errorMessage = "Empty access token"
+                }
+                refreshToken == null -> {
+                  errorMessage = "Empty refresh token"
+                }
+                expiresAt == null -> {
+                  errorMessage = "Empty expiration time"
+                }
+                else -> {
+                  // Token exchange successful. Store the tokens securely
+                  Log.d(TAG, "Token exchange successful. Storing tokens...")
+                  saveAccessToken(
+                    accessToken = accessToken,
+                    refreshToken = refreshToken,
+                    expiresAt = expiresAt,
+                  )
+                  curAccessToken = accessToken
+                  Log.d(TAG, "Token successfully saved.")
+                }
+              }
             }
-          } else if (tokenEx != null) {
-            errorMessage = "Token exchange failed: ${tokenEx.message}"
-          } else {
-            errorMessage = "Token exchange failed"
+            tokenEx != null -> {
+              errorMessage = "Token exchange failed: ${tokenEx.message}"
+            }
+            else -> {
+              errorMessage = "Token exchange failed"
+            }
           }
           if (errorMessage == null) {
             onTokenRequested(TokenRequestResult(status = TokenRequestResultType.SUCCEEDED))
@@ -2385,6 +2487,7 @@ constructor(
         )
         val curTasks = getActiveCustomTasks().map { it.task }
         val nameToModel = mutableMapOf<String, Model>()
+        val effectiveSoc = resolveEffectiveSoc(context = context, fallbackSoc = SOC)
         for (allowedModel in modelAllowlist.models) {
           if (allowedModel.disabled == true) {
             continue
@@ -2407,16 +2510,16 @@ constructor(
           val acceleratorList = accelerators.split(",").map { it.trim() }.filter { it.isNotEmpty() }
           if (acceleratorList.size == 1 && acceleratorList[0] == "npu") {
             val socToModelFiles = allowedModel.socToModelFiles
-            if (socToModelFiles != null && SOC !in socToModelFiles) {
+            if (socToModelFiles != null && effectiveSoc !in socToModelFiles) {
               Log.d(
                 TAG,
-                "Ignoring model '${allowedModel.name}' because it's NPU-only and not supported on SOC: $SOC",
+                "Ignoring model '${allowedModel.name}' because it's NPU-only and not supported on SOC: $effectiveSoc",
               )
               continue
             }
           }
 
-          val model = allowedModel.toModel() ?: continue
+          val model = allowedModel.toModel(soc = effectiveSoc) ?: continue
 
           if (model.isSupplementary) {
             if (!shouldIncludeSupplementaryAllowlistModel(model)) {
@@ -2714,7 +2817,6 @@ constructor(
       extraDataDownloadStatus = extraDataDownloadStatus,
       supplementaryModels = _supplementaryModels.toList(),
       lastMainModelByTaskId = lastMainModelByTaskId,
-      importedModels = storedImportedModels,
     )
   }
 
@@ -2802,34 +2904,38 @@ constructor(
     val groupedTasks = tasks.groupBy { it.category.id }
     val groupedSortedTasks: MutableMap<String, List<Task>> = mutableMapOf()
     // Sort the tasks in categories by pre-defined order. Sort other tasks by label.
-    for (categoryId in groupedTasks.keys) {
-      val sortedTasks =
-        groupedTasks[categoryId]!!.sortedWith { a, b ->
-          if (categoryId == Category.LLM.id) {
-            val order: List<String> =
-              when (categoryId) {
-                Category.LLM.id -> PREDEFINED_LLM_TASK_ORDER
-                else -> listOf()
-              }
-            val indexA = order.indexOf(a.id)
-            val indexB = order.indexOf(b.id)
-            if (indexA != -1 && indexB != -1) {
+    for ((categoryId, categoryTasks) in groupedTasks) {
+      val sortedTasks = categoryTasks.sortedWith { a, b ->
+        if (categoryId == Category.LLM.id) {
+          val order: List<String> =
+            when (categoryId) {
+              Category.LLM.id -> PREDEFINED_LLM_TASK_ORDER
+              else -> listOf()
+            }
+          val indexA = order.indexOf(a.id)
+          val indexB = order.indexOf(b.id)
+          when {
+            indexA != -1 && indexB != -1 -> {
               indexA.compareTo(indexB)
-            } else if (indexA != -1) {
+            }
+            indexA != -1 -> {
               -1
-            } else if (indexB != -1) {
+            }
+            indexB != -1 -> {
               1
-            } else {
-              val ca = categoryMap[a.id]!!
-              val cb = categoryMap[b.id]!!
+            }
+            else -> {
+              val ca = checkNotNull(categoryMap[a.id])
+              val cb = checkNotNull(categoryMap[b.id])
               val caLabel = getCategoryLabel(context = context, category = ca)
               val cbLabel = getCategoryLabel(context = context, category = cb)
               caLabel.compareTo(cbLabel)
             }
-          } else {
-            a.label.compareTo(b.label)
           }
+        } else {
+          a.label.compareTo(b.label)
         }
+      }
       for ((index, task) in sortedTasks.withIndex()) {
         task.index = index
       }
@@ -2842,10 +2948,13 @@ constructor(
   private fun getCategoryLabel(context: Context, category: CategoryInfo): String {
     val stringRes = category.labelStringRes
     val label = category.label
-    if (stringRes != null) {
-      return context.getString(stringRes)
-    } else if (label != null) {
-      return label
+    when {
+      stringRes != null -> {
+        return context.getString(stringRes)
+      }
+      label != null -> {
+        return label
+      }
     }
     return context.getString(R.string.category_unlabeled)
   }

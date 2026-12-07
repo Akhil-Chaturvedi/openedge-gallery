@@ -55,8 +55,14 @@ open class OssModelImportLogger @Inject constructor() {
      * repository and reveal their Hugging Face account name.
      */
     HF_URL("hf_url"),
+    /** The operation originated from an incoming app deep link. */
+    DEEP_LINK("deep_link"),
     /** The user picked a model file from local storage. The file name is never logged. */
-    LOCAL_FILE("local_file"),
+    LOCAL_FILE("local_file");
+
+    /** Whether this source originated from an incoming app deep link. */
+    val isDeepLink: Boolean
+      get() = this == DEEP_LINK
   }
 
   /** Categorical reason an OSS model operation failed, logged as the `error_type` parameter. */

@@ -80,14 +80,12 @@ import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.google.ai.edge.gallery.GalleryEvent
 import com.google.ai.edge.gallery.R
-import com.google.ai.edge.gallery.agent.PromptExpander
 import com.google.ai.edge.gallery.common.LOCAL_URL_BASE
 import com.google.ai.edge.gallery.data.AgentSkillsURLs
 import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.Task
 import com.google.ai.edge.gallery.firebaseAnalytics
-import com.google.ai.edge.gallery.skills.formatSelectedSkills
 import com.google.ai.edge.gallery.tools.AskInfoToolAction
 import com.google.ai.edge.gallery.tools.AskMcpToolCallPermissionAction
 import com.google.ai.edge.gallery.tools.AskSensitiveDataPermissionAction
@@ -143,7 +141,7 @@ fun AgentChatScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   agentTools.context = context
-  agentTools.skillsProvider = skillManagerViewModel.skillManager
+  agentTools.skillsProvider = viewModel.conversationSkillsProvider
   agentTools.dataStoreRepository = skillManagerViewModel.skillManager.dataStoreRepository
   agentTools.mcpManagerViewModel = mcpManagerViewModel
   agentTools.taskId = task.id
@@ -186,19 +184,37 @@ fun AgentChatScreen(
   // Collect UI states from view models. Ensure launched effect is triggered when the UI state is
   // updated.
   val llmChatUiState by viewModel.uiState.collectAsState()
+  val sessionSkillNames by viewModel.sessionSkillNames.collectAsState()
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
   val skillUiState by skillManagerViewModel.uiState.collectAsState()
   val mcpUiState by mcpManagerViewModel.uiState.collectAsState()
 
-  val skillCount = skillUiState.skills.count { it.skill.selected }
+  val skillCount =
+    skillUiState.skills.count { viewModel.isSkillEnabled(it.skill, sessionSkillNames) }
+  val availableSkills =
+    remember(skillUiState.skills) {
+      skillUiState.skills
+        .map { it.skill }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
   val mcpCount = mcpUiState.mcpServers.count { it.mcpServer.enabled }
   val mcpToolsCount =
     mcpUiState.mcpServers
       .filter { it.mcpServer.enabled }
       .sumOf { it.mcpServer.toolsList.count { tool -> tool.enabled } }
 
+  val toolsPrompt = remember(mcpUiState) { mcpManagerViewModel.getToolsPrompt() }
+
   LaunchedEffect(uiSystemPrompt, mcpToolsCount) {
     curSystemPrompt = getEffectiveBaseSystemPrompt(uiSystemPrompt, mcpToolsCount > 0)
+  }
+
+  LaunchedEffect(curSystemPrompt, toolsPrompt, agentTools) {
+    viewModel.configureAgentSession(
+      baseSystemPrompt = curSystemPrompt,
+      toolsPrompt = toolsPrompt,
+      actionChannel = agentTools.sendActionChannel,
+    )
   }
 
   val selectedModel = modelManagerUiState.selectedModel
@@ -296,15 +312,19 @@ fun AgentChatScreen(
         clearHistory = clearHistory,
       )
     },
+    availableSkills = availableSkills,
     onSkillClicked = { showSkillManagerBottomSheet = true },
     onMcpClicked = { showMcpManagerBottomSheet = true },
     showImagePicker = true,
     showAudioPicker = true,
     showTextFilePicker = true,
-    getActiveSkills = {
-      skillManagerViewModel.getSelectedSkills().map { skill ->
-        skillManagerViewModel.getSkillShortId(skill)
-      }
+    getActiveSkills = { input ->
+      viewModel
+        .effectiveEnabledSkills(
+          skills = skillManagerViewModel.uiState.value.skills.map { it.skill },
+          includingSlashInput = input,
+        )
+        .map { skill -> skillManagerViewModel.getSkillShortId(skill) }
     },
     composableBelowMessageList = { model ->
       val actionChannel = agentTools.receiveActionChannel
@@ -632,7 +652,8 @@ fun AgentChatScreen(
                 initStatus is Model.InitializationStatus.Initialized && !uiState.isResettingSession,
               onClick = {
                 // Skill is selected, trigger sending the message.
-                if (skillManagerViewModel.isSkillSelected(promptChip.skillName)) {
+                val chipSkill = skillManagerViewModel.getSkill(promptChip.skillName)
+                if (chipSkill != null && viewModel.isSkillEnabled(chipSkill, sessionSkillNames)) {
                   sendMessageTrigger =
                     SendMessageTrigger(
                       model = model,
@@ -728,6 +749,8 @@ fun AgentChatScreen(
     SkillManagerBottomSheet(
       agentTools = agentTools,
       skillManagerViewModel = skillManagerViewModel,
+      sessionSkillNames = sessionSkillNames,
+      onSessionSkillNamesChanged = { viewModel.setSessionSkillNames(it) },
       onDismiss = { selectedSkillsChanged ->
         // Hide sheet.
         showSkillManagerBottomSheet = false
@@ -735,6 +758,10 @@ fun AgentChatScreen(
         // Reset session when selected skills changed.
         if (selectedSkillsChanged) {
           Log.d(TAG, "Selected skill changed. Resetting conversation.")
+          val preserveSessionSkills =
+            viewModel.reconcileSessionSkillsAfterSheetDismiss(
+              skillManagerViewModel.uiState.value.skills.map { it.skill }
+            )
           resetSessionWithCurrentSkillsAndMcps(
             viewModel,
             modelManagerViewModel,
@@ -742,6 +769,7 @@ fun AgentChatScreen(
             task,
             curSystemPrompt,
             agentTools,
+            preserveSessionSkills = preserveSessionSkills,
           )
         }
       },
@@ -842,7 +870,7 @@ private fun updateProgressPanel(viewModel: LlmChatViewModel, model: Model, agent
 }
 
 private fun resetSessionWithCurrentSkillsAndMcps(
-  viewModel: LlmChatViewModel,
+  viewModel: AgentChatViewModel,
   modelManagerViewModel: ModelManagerViewModel,
   skillManagerViewModel: SkillManagerViewModel,
   task: Task,
@@ -851,24 +879,24 @@ private fun resetSessionWithCurrentSkillsAndMcps(
   onDone: (Model) -> Unit = {},
   initialMessages: List<ChatMessage> = listOf(),
   clearHistory: Boolean = true,
+  preserveSessionSkills: Boolean = false,
 ) {
+  val shouldClearConversationState = clearHistory && !preserveSessionSkills
+  if (shouldClearConversationState) {
+    viewModel.resetConversationSkills()
+  }
   val model = modelManagerViewModel.uiState.value.selectedModel
   val litertMessages = initialMessages.mapNotNull { convertToLitertMessage(it) }
   val toolsPrompt = agentTools.mcpManagerViewModel.getToolsPrompt()
-  val actualSystemPrompt = getEffectiveBaseSystemPrompt(curSystemPrompt, toolsPrompt.isNotEmpty())
 
   val selectedSkills =
-    runBlocking(Dispatchers.Default) { skillManagerViewModel.skillManager.getAvailableSkills() }
+    runBlocking(Dispatchers.Default) { agentTools.skillsProvider.getAvailableSkills() }
   val finalSystemPrompt =
-    PromptExpander()
-      .formatSystemInstructions(
-        template = actualSystemPrompt,
-        substitutions =
-          mapOf(
-            "___SKILLS___" to formatSelectedSkills(selectedSkills),
-            "___TOOLS___" to toolsPrompt,
-          ),
-      )
+    formatAgentSystemInstructions(
+      baseSystemPrompt = curSystemPrompt,
+      availableSkills = selectedSkills,
+      toolsPrompt = toolsPrompt,
+    )
 
   viewModel.resetSession(
     task = task,
@@ -881,6 +909,7 @@ private fun resetSessionWithCurrentSkillsAndMcps(
     enableConversationConstrainedDecoding = true,
     initialMessages = litertMessages,
     clearHistory = clearHistory,
+    clearConversationState = shouldClearConversationState,
   )
 }
 

@@ -26,7 +26,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -97,14 +96,12 @@ import androidx.compose.ui.graphics.Brush.Companion.linearGradient
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -120,7 +117,6 @@ import com.google.ai.edge.gallery.GalleryTopAppBar
 import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.data.AppBarAction
 import com.google.ai.edge.gallery.data.AppBarActionType
-import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.data.Category
 import com.google.ai.edge.gallery.data.CategoryInfo
 import com.google.ai.edge.gallery.data.Task
@@ -414,10 +410,6 @@ fun HomeScreen(
 
               Column(modifier = Modifier.fillMaxWidth()) {
                 var selectedCategoryIndex by remember { mutableIntStateOf(0) }
-                val isSpeechHighlightEnabled =
-                  modelManagerViewModel.getTaskById(
-                    BuiltInTaskId.LLM_XR_LANGUAGE_TEACHER
-                  ) != null
 
                 // App title and intro text.
                 Column(
@@ -429,21 +421,6 @@ fun HomeScreen(
                 ) {
                   AppTitle(enableAnimation = enableAnimation)
                   IntroText(enableAnimation = enableAnimation)
-                  if (isSpeechHighlightEnabled) {
-                    FeaturedIntroText(
-                      titleRes = R.string.try_speech_title,
-                      descriptionRes = R.string.try_speech_description,
-                      iconRes = R.drawable.ic_sound_sensing,
-                      enableAnimation = enableAnimation,
-                    )
-                  } else {
-                    FeaturedIntroText(
-                      titleRes = R.string.try_egv2_title,
-                      descriptionRes = R.string.try_egv2_description,
-                      iconRes = R.drawable.gemma_logo,
-                      enableAnimation = enableAnimation,
-                    )
-                  }
                 }
 
                 // Tab header for categories.
@@ -469,11 +446,9 @@ fun HomeScreen(
                 // Task list in a horizontal pager. Each page shows the list of tasks for the
                 // category.
                 TaskList(
-                  modelManagerViewModel = modelManagerViewModel,
                   pagerState = pagerState,
                   sortedCategories = sortedCategories,
                   tasksByCategories = uiState.tasksByCategory,
-                  isSpeechHighlightEnabled = isSpeechHighlightEnabled,
                   enableAnimation = enableAnimation,
                   navigateToTaskScreen = navigateToTaskScreen,
                 )
@@ -619,115 +594,6 @@ private fun IntroText(enableAnimation: Boolean) {
 }
 
 @Composable
-private fun TryGm4IntroText(enableAnimation: Boolean) {
-  // fade in + slide up.
-  val progress =
-    if (!enableAnimation) {
-      1f
-    } else {
-      rememberDelayedAnimationProgress(
-        initialDelay = TITLE_SECOND_LINE_ANIMATION_START,
-        animationDurationMs = CONTENT_COMPOSABLES_ANIMATION_DURATION,
-        animationLabel = "intro text animation",
-      )
-    }
-  Row(
-    modifier =
-      Modifier.padding(top = 24.dp).graphicsLayer {
-        alpha = progress
-        translationY = (CONTENT_COMPOSABLES_OFFSET_Y.dp * (1 - progress)).toPx()
-      },
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Icon(
-      ImageVector.vectorResource(R.drawable.gemma_logo),
-      contentDescription = null,
-      modifier = Modifier.size(24.dp),
-      tint = MaterialTheme.colorScheme.primary,
-    )
-    Text(
-      text = stringResource(R.string.gemma_reskin_try_gemma_4_title),
-      style =
-        MaterialTheme.typography.headlineSmall.copy(
-          fontWeight = FontWeight.Medium,
-          fontSize = 20.sp,
-          lineHeight = 24.sp,
-        ),
-      color = MaterialTheme.colorScheme.onSurface,
-    )
-  }
-
-  Text(
-    stringResource(R.string.gemma_reskin_try_gemma_4_description),
-    style = MaterialTheme.typography.bodyMedium,
-    modifier =
-      Modifier.graphicsLayer {
-        alpha = progress
-        translationY = (CONTENT_COMPOSABLES_OFFSET_Y.dp * (1 - progress)).toPx()
-      },
-  )
-}
-
-@Composable
-private fun FeaturedIntroText(
-  @StringRes titleRes: Int,
-  @StringRes descriptionRes: Int,
-  @DrawableRes iconRes: Int = R.drawable.gemma_logo,
-  enableAnimation: Boolean,
-) {
-  // fade in + slide up.
-  val progress =
-    if (!enableAnimation) {
-      1f
-    } else {
-      rememberDelayedAnimationProgress(
-        initialDelay = TITLE_SECOND_LINE_ANIMATION_START,
-        animationDurationMs = CONTENT_COMPOSABLES_ANIMATION_DURATION,
-        animationLabel = "intro text animation",
-      )
-    }
-  Row(
-    modifier =
-      Modifier.padding(top = 24.dp).graphicsLayer {
-        alpha = progress
-        translationY = (CONTENT_COMPOSABLES_OFFSET_Y.dp * (1 - progress)).toPx()
-      },
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Icon(
-      ImageVector.vectorResource(iconRes),
-      contentDescription = null,
-      modifier = Modifier.size(24.dp),
-      tint = MaterialTheme.colorScheme.primary,
-    )
-    Text(
-      text = stringResource(titleRes),
-      style =
-        MaterialTheme.typography.headlineSmall.copy(
-          fontWeight = FontWeight.Medium,
-          fontSize = 20.sp,
-          lineHeight = 24.sp,
-        ),
-      color = MaterialTheme.colorScheme.onSurface,
-      maxLines = 1,
-      autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 20.sp, stepSize = 1.sp),
-    )
-  }
-
-  Text(
-    stringResource(descriptionRes),
-    style = MaterialTheme.typography.bodyMedium,
-    modifier =
-      Modifier.graphicsLayer {
-        alpha = progress
-        translationY = (CONTENT_COMPOSABLES_OFFSET_Y.dp * (1 - progress)).toPx()
-      },
-  )
-}
-
-@Composable
 private fun CategoryTabHeader(
   sortedCategories: List<CategoryInfo>,
   selectedIndex: Int,
@@ -808,11 +674,9 @@ private fun CategoryTabHeader(
 
 @Composable
 private fun TaskList(
-  modelManagerViewModel: ModelManagerViewModel,
   pagerState: PagerState,
   sortedCategories: List<CategoryInfo>,
   tasksByCategories: Map<String, List<Task>>,
-  isSpeechHighlightEnabled: Boolean,
   enableAnimation: Boolean,
   navigateToTaskScreen: (Task) -> Unit,
 ) {
@@ -840,72 +704,12 @@ private fun TaskList(
     initialAnimationDone = true
   }
 
-  val taskIds =
-    if (isSpeechHighlightEnabled) {
-      listOf(BuiltInTaskId.LLM_XR_LANGUAGE_TEACHER, BuiltInTaskId.LLM_CHAT)
-    } else {
-      listOf(BuiltInTaskId.SMART_ALBUM, BuiltInTaskId.VIDEO_MOMENT_FINDER)
-    }
-
-  // The highlighted tiles at the top.
-  Column(
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-    modifier =
-      Modifier.padding(horizontal = 24.dp).graphicsLayer {
-        alpha = progress
-        translationY = (CONTENT_COMPOSABLES_OFFSET_Y.dp * (1 - progress)).toPx()
-      },
-  ) {
-    val chatDescription =
-      stringResource(
-        if (isSpeechHighlightEnabled) R.string.try_speech_chat_description
-        else R.string.gemma_reskin_try_gemma_4_chat
-      )
-    val chatToDescription =
-      mapOf(
-        BuiltInTaskId.LLM_CHAT to chatDescription,
-        // use "\u00a0" to make sure the word before and after it should always be together when
-        // wrapping lines.
-        BuiltInTaskId.LLM_AGENT_CHAT to stringResource(R.string.gemma_reskin_try_gemma_4_skills),
-        BuiltInTaskId.SMART_ALBUM to stringResource(R.string.task_desc_smart_album),
-        BuiltInTaskId.VIDEO_MOMENT_FINDER to stringResource(R.string.task_desc_video_moment_finder),
-      )
-    for (task in taskIds.map { modelManagerViewModel.getTaskById(it)!! }) {
-      TaskCard(
-        task = task,
-        index = 0,
-        animate = !initialAnimationDone && enableAnimation,
-        onClick = { navigateToTaskScreen(task) },
-        modifier = Modifier.fillMaxWidth(),
-        // Tasks without a promo description (e.g. XR Language Teacher) use their own description.
-        description = chatToDescription[task.id] ?: task.description,
-      )
-    }
-
-    Text(
-      text = stringResource(R.string.explore_other_use_cases),
-      style =
-        MaterialTheme.typography.headlineSmall.copy(
-          fontWeight = FontWeight.Medium,
-          fontSize = 20.sp,
-          lineHeight = 24.sp,
-        ),
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.padding(top = 22.dp, bottom = 16.dp),
-    )
-  }
-
   HorizontalPager(
     state = pagerState,
     verticalAlignment = Alignment.Top,
     contentPadding = PaddingValues(horizontal = 20.dp),
   ) { pageIndex ->
-    // Featured tasks are also listed in the grid when speech is highlighted; otherwise they are
-    // de-duplicated from it.
-    val tasks =
-      tasksByCategories[sortedCategories[pageIndex].id].orEmpty().filter {
-        isSpeechHighlightEnabled || it.id !in taskIds
-      }
+    val tasks = tasksByCategories[sortedCategories[pageIndex].id].orEmpty()
     Column(
       verticalArrangement = Arrangement.spacedBy(16.dp),
       modifier =
